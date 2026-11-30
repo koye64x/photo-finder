@@ -1,0 +1,80 @@
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --text: #1d1d1b;
+  --muted: #6b6b66;
+  --border: #dcdcd6;
+  --sure: #2f8a4c;
+  --check: #c98a12;
+  --none: #9a9a94;
+  --error: #c43d3d;
+  --accent: #2c5fb3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171716;
+    --surface: #222220;
+    --text: #ecece8;
+    --muted: #a0a09a;
+    --border: #3a3a37;
+    --sure: #4fb26d;
+    --check: #e0a83a;
+    --none: #77776f;
+    --error: #e06464;
+    --accent: #6f9be6;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+header h1 { font-size: 16px; margin: 0 12px 0 0; }
+header .spacer { flex: 1; }
+main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+.help { color: var(--muted); margin: 0 0 16px; max-width: 900px; }
+.help code { background: var(--surface); padding: 1px 4px; border-radius: 4px; }
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+button.secondary { background: transparent; color: var(--accent); }
+input[type="text"], select {
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+input.invalid, select.invalid { border-color: var(--error); outline: 1px solid var(--error); }
+.crop {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--border);
+  flex: none;
+}
+.crop img { position: absolute; width: 100%; max-width: none; }
+.crop.whole img { position: static; width: 100%; height: 100%; object-fit: cover; }
+.badge { font-size: 12px; color: var(--muted); }
+.stats { color: var(--muted); }

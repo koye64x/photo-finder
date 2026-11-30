@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Группы селфи</title>
+<style>
+/*COMMON_CSS*/
+section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+section h2 { display: flex; gap: 10px; align-items: center; font-size: 15px; margin: 0 0 10px; }
+section h2 input { width: 90px; font-weight: 600; }
+.items { display: flex; flex-wrap: wrap; gap: 10px; }
+.item { display: flex; flex-direction: column; gap: 4px; width: 128px; }
+.item .crop { width: 128px; height: 128px; }
+.item input { width: 128px; }
+.item .name { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Группы селфи</h1>
+  <span class="stats" id="stats"></span>
+  <span class="spacer"></span>
+  <button class="secondary" id="reset">Сбросить правки</button>
+  <button id="export">Скачать selfies.csv</button>
+</header>
+<main>
+<p class="help">
+  Каждая группа — предполагаемый человек. Код группы меняет код у всех её селфи, у отдельного селфи код можно
+  исправить в поле под ним. Пустое поле или <code>-</code> — селфи не используется. Затем скачайте
+  <code>selfies.csv</code> и запустите
+  <code>./gradlew :tools:labeling:run --args="apply-selfies путь/к/selfies.csv"</code>:
+  селфи разъедутся по папкам <code>guest-camera/&lt;код&gt;/</code>.
+</p>
+<div id="groups"></div>
+</main>
+<script>
+/*COMMON_JS*/
+const DATA = /*DATA*/null;
+const STORE_KEY = 'photo-finder-selfies';
+const edits = loadEdits(STORE_KEY);
+const inputs = [];
+
+function addItem(container, item, person) {
+  const input = el('input', { type: 'text', value: edits[item.file] ?? person });
+  input.dataset.file = item.file;
+  input.addEventListener('input', () => {
+    edits[item.file] = input.value.trim();
+    saveEdits(STORE_KEY, edits);
+    validate();
+  });
+  inputs.push(input);
+  const crop = el('div', { class: 'crop' });
+  container.append(el('div', { class: 'item' }, crop, input, el('span', { class: 'name', title: item.file }, item.file)));
+  cropInto(crop, DATA.prefix + item.file, item.box);
+  return input;
+}
+
+function addGroup(title, person, items) {
+  const header = el('h2', {}, title);
+  const itemsBox = el('div', { class: 'items' });
+  const groupInputs = items.map((item) => addItem(itemsBox, item, person));
+  if (person) {
+    const groupInput = el('input', { type: 'text', value: person, title: 'Код всей группы' });
+    let previous = person;
+    groupInput.addEventListener('input', () => {
+      const next = groupInput.value.trim();
+      for (const input of groupInputs) {
+        if (input.value.trim() === previous) {
+          input.value = next;
+          edits[input.dataset.file] = next;
+        }
+      }
+      previous = next;
+      saveEdits(STORE_KEY, edits);
+      validate();
+    });
+    header.prepend(groupInput);
+  }
+  header.append(el('span', { class: 'badge' }, items.length + ' фото'));
+  document.getElementById('groups').append(el('section', {}, header, itemsBox));
+}
+
+function rows() {
+  return inputs
+    .map((input) => [input.dataset.file, input.value.trim()])
+    .filter(([, person]) => person !== '' && person !== '-');
+}
+
+function validate() {
+  for (const input of inputs) input.classList.toggle('invalid', !CODE_PATTERN.test(input.value.trim()) && input.value.trim() !== '-');
+  const people = new Set(rows().map(([, person]) => person));
+  document.getElementById('stats').textContent =
+    `${inputs.length} селфи, ${rows().length} с кодом, людей: ${people.size}`;
+}
+
+DATA.groups.forEach((group) => addGroup('', group.person, group.items));
+if (DATA.noFace.length) addGroup('Лицо не найдено', '', DATA.noFace);
+validate();
+
+document.getElementById('export').addEventListener('click', () => {
+  if (document.querySelector('input.invalid')) {
+    alert('Есть коды с недопустимыми символами (разрешены латиница, цифры, _ и -).');
+    return;
+  }
+  const lines = ['file,person', ...rows().map((r) => r.join(','))];
+  download('selfies.csv', lines.join('\n') + '\n');
+});
+document.getElementById('reset').addEventListener('click', () => {
+  if (!confirm('Сбросить все правки на этой странице?')) return;
+  saveEdits(STORE_KEY, {});
+  location.reload();
+});
+</script>
+</body>
+</html>

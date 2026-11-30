@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разметка фото</title>
+<style>
+/*COMMON_CSS*/
+.photo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.photo.hidden { display: none; }
+.preview { position: relative; width: 360px; max-width: 100%; align-self: flex-start; }
+.preview img { width: 100%; display: block; border-radius: 6px; }
+.preview .box { position: absolute; border: 2px solid var(--none); border-radius: 3px; }
+.preview .box span {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  transform: translateY(-100%);
+  padding: 0 4px;
+  font-size: 11px;
+  color: #fff;
+  background: var(--none);
+}
+.box.SURE, .face.SURE .crop { border-color: var(--sure); }
+.box.SURE span { background: var(--sure); }
+.box.CHECK, .face.CHECK .crop { border-color: var(--check); }
+.box.CHECK span { background: var(--check); }
+.details { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 10px; }
+.details h2 { font-size: 13px; margin: 0; font-weight: 600; word-break: break-all; }
+.faces { display: flex; flex-wrap: wrap; gap: 10px; }
+.face { display: flex; flex-direction: column; gap: 4px; width: 112px; }
+.face .crop { width: 112px; height: 112px; border: 3px solid var(--none); }
+.face select { width: 112px; }
+.face .badge { line-height: 1.3; }
+.extra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.extra input { flex: 1; min-width: 160px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Разметка фото мероприятия</h1>
+  <label><input type="checkbox" id="onlyCheck"> только требующие проверки</label>
+  <span class="stats" id="stats"></span>
+  <span class="spacer"></span>
+  <button class="secondary" id="reset">Сбросить правки</button>
+  <button id="export">Скачать labels.csv</button>
+</header>
+<main>
+<p class="help">
+  Для каждого найденного лица выбран ближайший человек по селфи. Проверьте все лица, особенно жёлтые и серые,
+  и впишите тех, кто есть на фото, но не найден детектором (профиль, далеко, закрыто лицо). Чужих людей
+  оставляйте «—». Затем скачайте <code>labels.csv</code> и положите его в <code>testdata/labels.csv</code>.
+  Правки сохраняются в браузере до сброса.
+</p>
+<p class="legend help">
+  <span><i style="background: var(--sure)"></i>уверенное совпадение</span>
+  <span><i style="background: var(--check)"></i>проверить</span>
+  <span><i style="background: var(--none)"></i>не узнан</span>
+</p>
+<div id="photos"></div>
+</main>
+<script>
+/*COMMON_JS*/
+const DATA = /*DATA*/null;
+const STORE_KEY = 'photo-finder-events';
+const edits = loadEdits(STORE_KEY);
+const cards = [];
+
+function stateOf(photo) {
+  const saved = edits[photo.file];
+  if (saved && saved.faces && saved.faces.length === photo.faces.length) return saved;
+  return { faces: photo.faces.map((f) => f.person || ''), extra: photo.extra.join(', ') };
+}
+
+function parseExtra(text) {
+  return text.split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s !== '');
+}
+
+function addPhoto(photo) {
+  const state = stateOf(photo);
+  const src = DATA.prefix + photo.file;
+  const preview = el('div', { class: 'preview' }, el('img', { src, alt: '', loading: 'lazy' }));
+  const faces = el('div', { class: 'faces' });
+  const selects = [];
+
+  photo.faces.forEach((face, i) => {
+    const [l, t, r, b] = face.box;
+    preview.append(
+      el('div', {
+        class: 'box ' + face.conf,
+        style: `left:${l * 100}%;top:${t * 100}%;width:${(r - l) * 100}%;height:${(b - t) * 100}%`,
+      }, el('span', {}, String(i + 1))),
+    );
+    const select = el('select', {}, el('option', { value: '' }, '—'));
+    for (const person of DATA.people) select.append(el('option', { value: person }, person));
+    select.value = state.faces[i];
+    select.addEventListener('change', () => update());
+    selects.push(select);
+    const hint = face.cand.map(([p, s]) => `${p} ${s.toFixed(2)}`).join(' · ');
+    const crop = el('div', { class: 'crop' });
+    faces.append(el('div', { class: 'face ' + face.conf }, crop, select, el('span', { class: 'badge' }, `${i + 1}: ${hint}`)));
+    cropInto(crop, src, face.box);
+  });
+
+  const extra = el('input', { type: 'text', value: state.extra, placeholder: 'например: p03, p11' });
+  extra.addEventListener('input', () => update());
+  const needsCheck = !photo.reviewed && photo.faces.some((f) => f.conf !== 'SURE');
+  const card = el(
+    'div',
+    { class: 'photo' },
+    preview,
+    el(
+      'div',
+      { class: 'details' },
+      el('h2', {}, photo.file + (photo.faces.length ? '' : ' — лица не найдены')),
+      faces,
+      el('div', { class: 'extra' }, el('span', {}, 'Есть на фото, но не найдены:'), extra),
+    ),
+  );
+
+  function people() {
+    return [...selects.map((s) => s.value).filter((v) => v !== ''), ...parseExtra(extra.value)];
+  }
+
+  function update(save = true) {
+    const all = people();
+    const duplicates = new Set(all.filter((p, i) => all.indexOf(p) !== i));
+    for (const select of selects) select.classList.toggle('invalid', duplicates.has(select.value));
+    const unknown = parseExtra(extra.value).filter((p) => !DATA.people.includes(p) || duplicates.has(p));
+    extra.classList.toggle('invalid', unknown.length > 0);
+    if (save) {
+      edits[photo.file] = { faces: selects.map((s) => s.value), extra: extra.value };
+      saveEdits(STORE_KEY, edits);
+    }
+    refreshStats();
+  }
+
+  cards.push({ photo, card, needsCheck, people, update });
+  document.getElementById('photos').append(card);
+}
+
+function refreshStats() {
+  const pairs = cards.reduce((n, c) => n + new Set(c.people()).size, 0);
+  const toCheck = cards.filter((c) => c.needsCheck).length;
+  document.getElementById('stats').textContent =
+    `${cards.length} фото, требуют проверки: ${toCheck}, отметок в разметке: ${pairs}`;
+}
+
+DATA.photos.forEach(addPhoto);
+cards.forEach((c) => c.update(false));
+
+document.getElementById('onlyCheck').addEventListener('change', (e) => {
+  for (const c of cards) c.card.classList.toggle('hidden', e.target.checked && !c.needsCheck);
+});
+document.getElementById('export').addEventListener('click', () => {
+  if (document.querySelector('.invalid')) {
+    alert('Есть ошибки (красная рамка): человек указан дважды на одном фото или неизвестный код.');
+    return;
+  }
+  const lines = ['photo,person'];
+  for (const c of cards) {
+    for (const person of [...new Set(c.people())].sort()) lines.push(`${c.photo.file},${person}`);
+  }
+  download('labels.csv', lines.join('\n') + '\n');
+});
+document.getElementById('reset').addEventListener('click', () => {
+  if (!confirm('Сбросить все правки на этой странице?')) return;
+  saveEdits(STORE_KEY, {});
+  location.reload();
+});
+</script>
+</body>
+</html>

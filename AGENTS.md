@@ -42,6 +42,7 @@
 :composeApp        общий Compose UI (App), iOS-фреймворк ComposeApp
 :androidApp        Android-приложение (MainActivity); подключается только при наличии Android SDK
 :desktopApp        JVM-оболочка для запуска UI на Windows без эмулятора
+:tools:labeling    JVM-утилита черновой разметки эталонного набора (не входит в приложение), см. docs/testdata.md
 build-logic/       convention-плагины: вся Gradle-конфигурация здесь
 config/detekt/     конфиг detekt
 models/            ML-модели (Git LFS), см. models/README.md

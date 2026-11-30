@@ -53,3 +53,5 @@ include(":feature:indexing")
 include(":feature:session")
 include(":feature:print")
 include(":feature:share")
+
+include(":tools:labeling")
