@@ -73,6 +73,42 @@ fun assignFaces(
 }
 
 /**
+ * Uses the people named in the photo's source caption ([hints]) as weak evidence: a proposal that agrees with the
+ * caption is upgraded from "check" to reliable, a reliable proposal for someone the caption does not name is
+ * flagged for checking. Without hints the proposals are unchanged.
+ */
+fun applyCaptionHints(
+    proposed: List<Assignment>,
+    hints: Set<String>,
+): List<Assignment> {
+    if (hints.isEmpty()) return proposed
+    return proposed.map { assignment ->
+        val person = assignment.person
+        when {
+            person == null -> {
+                assignment
+            }
+
+            person in hints && assignment.confidence == Confidence.CHECK -> {
+                assignment.copy(
+                    confidence = Confidence.SURE,
+                )
+            }
+
+            person !in hints && assignment.confidence == Confidence.SURE -> {
+                assignment.copy(
+                    confidence = Confidence.CHECK,
+                )
+            }
+
+            else -> {
+                assignment
+            }
+        }
+    }
+}
+
+/**
  * Keeps a photo's existing manual labels authoritative: a proposal is kept only for people already [labeled] on the
  * photo (and marked as reviewed), any other face is left unassigned. Candidates stay for reference.
  */
@@ -87,5 +123,34 @@ fun reconcileWithLabels(
             assignment.copy(person = null, confidence = Confidence.NONE)
         }
     }
+
+/** Automatic labels per photo: [confirmed] are scored by the accuracy test, [unverified] are excluded from scoring. */
+class AutoLabels(
+    val confirmed: Map<String, Set<String>>,
+    val unverified: Map<String, Set<String>>,
+)
+
+/**
+ * Labels without manual review, from two independent sources: a face is confirmed only when it is a reliable match
+ * that its photo's caption also names. Every other possible appearance (a proposed person that is not confirmed,
+ * a person named in the caption but matched to no face) is unverified: it is neither a hit nor a false positive.
+ * Faces with no proposal stay out of both, so real strangers still count as false positives when found.
+ */
+fun autoLabels(photos: List<EventPhoto>): AutoLabels {
+    val confirmed = mutableMapOf<String, Set<String>>()
+    val unverified = mutableMapOf<String, Set<String>>()
+    for (photo in photos) {
+        val sure =
+            photo.faces
+                .map { it.assignment }
+                .filter { it.confidence == Confidence.SURE && it.person in photo.hints }
+                .mapNotNull { it.person }
+                .toSet()
+        val possible = photo.faces.mapNotNull { it.assignment.person }.toSet() + photo.hints
+        if (sure.isNotEmpty()) confirmed[photo.file] = sure
+        (possible - sure).takeIf { it.isNotEmpty() }?.let { unverified[photo.file] = it }
+    }
+    return AutoLabels(confirmed, unverified)
+}
 
 private const val SHOWN_CANDIDATES = 3

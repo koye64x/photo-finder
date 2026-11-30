@@ -102,11 +102,16 @@ class AccuracyTest {
     }
 }
 
-/** testdata/: event-photos/, guest-camera/<person>/ captures and labels "photo,person". */
+/**
+ * testdata/: event-photos/, guest-camera/<person>/ captures, labels "photo,person" ([expected]) and optional
+ * labels-unverified.csv with appearances that are possible but not confirmed ([unverified]): finding those is
+ * neither a hit nor a false positive.
+ */
 private class ReferenceSet(
     val photos: List<File>,
     val queries: Map<String, List<File>>,
     val expected: Map<String, Set<String>>,
+    val unverified: Map<String, Set<String>>,
     val version: String,
 ) {
     companion object {
@@ -132,19 +137,26 @@ private class ReferenceSet(
                     .orEmpty()
                     .associate { it.name to it.images() }
                     .filterValues { it.isNotEmpty() }
-            val expected =
-                dir
-                    .resolve("labels.csv")
+            val expected = readPairs(dir.resolve("labels.csv"))
+            val unverified = readPairs(dir.resolve("labels-unverified.csv"))
+            check(photos.isNotEmpty()) { "testdata/event-photos has no photos" }
+            check(photos.none { it.isLfsPointer() }) { "testdata photos are LFS pointers; run git lfs pull" }
+            return ReferenceSet(photos, queries, expected, unverified, versionOf(dir))
+        }
+
+        /** "photo,person" rows grouped by person; a missing file means no rows. */
+        private fun readPairs(file: File): Map<String, Set<String>> =
+            if (!file.isFile) {
+                emptyMap()
+            } else {
+                file
                     .readLines()
                     .drop(1)
                     .filter { it.isNotBlank() }
                     .map { line -> line.split(',').map { it.trim() } }
                     .groupBy({ it[1] }, { it[0] })
                     .mapValues { it.value.toSet() }
-            check(photos.isNotEmpty()) { "testdata/event-photos has no photos" }
-            check(photos.none { it.isLfsPointer() }) { "testdata photos are LFS pointers; run git lfs pull" }
-            return ReferenceSet(photos, queries, expected, versionOf(dir))
-        }
+            }
 
         private fun File.images() =
             listFiles { f -> f.extension.lowercase() in IMAGE_EXTENSIONS }.orEmpty().sortedBy { it.name }
@@ -191,7 +203,8 @@ private class Evaluation(
             val truth = set.expected[person].orEmpty()
             relevant += truth.size
             if (query == null) continue
-            val (sure, maybe) = runner.find(query, thresholds)
+            val ignored = set.unverified[person].orEmpty() - truth
+            val (sure, maybe) = runner.find(query, thresholds).let { (s, m) -> (s - ignored) to (m - ignored) }
             tpSure += sure.count { it in truth }
             fpSure += sure.count { it !in truth }
             tpAll += (sure + maybe).count { it in truth }
@@ -211,6 +224,10 @@ private class Evaluation(
             appendLine()
             appendLine("- Reference set version: ${set.version}")
             appendLine("- Photos: ${set.photos.size}, faces found: $faces, people with queries: ${queries.size}")
+            appendLine(
+                "- Labeled appearances: ${set.expected.values.sumOf { it.size }}, " +
+                    "unverified (not scored): ${set.unverified.values.sumOf { it.size }}",
+            )
             appendLine("- Queries without a detected face: ${queries.filterValues { it == null }.keys.sorted()}")
             appendLine("- Indexing on this machine: ${msPerPhoto.roundToInt()} ms per photo")
             appendLine()

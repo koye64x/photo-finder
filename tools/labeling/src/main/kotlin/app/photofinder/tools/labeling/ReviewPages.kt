@@ -20,14 +20,23 @@ class EventFace(
 )
 
 /**
- * An event photo on the review page; [extra] are people already labeled on it but not matched to any face, and
- * [reviewed] means it already has rows in labels.csv.
+ * An event photo on the review page: [extra] are people already labeled on it but not matched to any face,
+ * [reviewed] means it already has rows in labels.csv, [hints] are people named in its source caption.
  */
 class EventPhoto(
     val file: String,
     val faces: List<EventFace>,
     val extra: List<String>,
     val reviewed: Boolean,
+    val hints: List<String> = emptyList(),
+)
+
+/** A person on the events page: [name] may be empty, [selfie] is relative to the guest-camera folder. */
+class PersonInfo(
+    val code: String,
+    val name: String,
+    val selfie: String,
+    val box: BoundingBox,
 )
 
 /**
@@ -55,14 +64,26 @@ object ReviewPages {
     }
 
     fun events(
-        people: List<String>,
+        people: List<PersonInfo>,
         photos: List<EventPhoto>,
         photoPrefix: String,
+        selfiePrefix: String,
     ): String {
         val data =
             obj(
                 "prefix" to str(photoPrefix),
-                "people" to arr(people.map(::str)),
+                "selfiePrefix" to str(selfiePrefix),
+                "people" to
+                    arr(
+                        people.map {
+                            obj(
+                                "code" to str(it.code),
+                                "name" to str(it.name),
+                                "selfie" to str(it.selfie),
+                                "box" to box(it.box),
+                            )
+                        },
+                    ),
                 "photos" to
                     arr(
                         photos.map { photo ->
@@ -71,6 +92,7 @@ object ReviewPages {
                                 "faces" to arr(photo.faces.map(::eventFace)),
                                 "extra" to arr(photo.extra.map(::str)),
                                 "reviewed" to photo.reviewed.toString(),
+                                "hints" to arr(photo.hints.map(::str)),
                             )
                         },
                     ),

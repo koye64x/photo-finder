@@ -37,12 +37,17 @@
 .details { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 10px; }
 .details h2 { font-size: 13px; margin: 0; font-weight: 600; word-break: break-all; }
 .faces { display: flex; flex-wrap: wrap; gap: 10px; }
-.face { display: flex; flex-direction: column; gap: 4px; width: 112px; }
+.face { display: flex; flex-direction: column; gap: 4px; width: 228px; }
+.pair { display: flex; gap: 4px; }
+.pair .ref { width: 112px; height: 112px; border: 3px solid transparent; }
+.pair .ref.empty { background: var(--bg); }
 .face .crop { width: 112px; height: 112px; border: 3px solid var(--none); }
-.face select { width: 112px; }
+.face select { width: 228px; }
 .face .badge { line-height: 1.3; }
 .extra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .extra input { flex: 1; min-width: 160px; }
+.hints { color: var(--muted); }
+.hints .missing { color: var(--check); font-weight: 600; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
 </style>
@@ -58,7 +63,7 @@
 </header>
 <main>
 <p class="help">
-  Для каждого найденного лица выбран ближайший человек по селфи. Проверьте все лица, особенно жёлтые и серые,
+  Для каждого найденного лица выбран ближайший человек по селфи; справа от лица — его эталонный портрет для сравнения. «По подписи» — люди, названные в подписи источника: это подсказка, подписи бывают неполными и неточными (жёлтым — названные, но не отмеченные). Проверьте все лица, особенно жёлтые и серые,
   и впишите тех, кто есть на фото, но не найден детектором (профиль, далеко, закрыто лицо). Чужих людей
   оставляйте «—». Затем скачайте <code>labels.csv</code> и положите его в <code>testdata/labels.csv</code>.
   Правки сохраняются в браузере до сброса.
@@ -83,6 +88,21 @@ function stateOf(photo) {
   return { faces: photo.faces.map((f) => f.person || ''), extra: photo.extra.join(', ') };
 }
 
+const PEOPLE = Object.fromEntries(DATA.people.map((p) => [p.code, p]));
+
+function label(code) {
+  const p = PEOPLE[code];
+  return p && p.name ? `${code} ${p.name}` : code;
+}
+
+// Reference portrait of the selected person next to the face, for a side-by-side check.
+function showReference(container, code) {
+  container.replaceChildren();
+  const p = PEOPLE[code];
+  container.classList.toggle('empty', !p);
+  if (p) cropInto(container, DATA.selfiePrefix + p.selfie, p.box);
+}
+
 function parseExtra(text) {
   return text.split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s !== '');
 }
@@ -103,19 +123,30 @@ function addPhoto(photo) {
       }, el('span', {}, String(i + 1))),
     );
     const select = el('select', {}, el('option', { value: '' }, '—'));
-    for (const person of DATA.people) select.append(el('option', { value: person }, person));
+    for (const p of DATA.people) select.append(el('option', { value: p.code }, label(p.code)));
     select.value = state.faces[i];
-    select.addEventListener('change', () => update());
+    const ref = el('div', { class: 'crop ref' });
+    select.addEventListener('change', () => {
+      showReference(ref, select.value);
+      update();
+    });
     selects.push(select);
-    const hint = face.cand.map(([p, s]) => `${p} ${s.toFixed(2)}`).join(' · ');
+    const scores = face.cand.map(([p, s]) => `${p} ${s.toFixed(2)}`).join(' · ');
     const crop = el('div', { class: 'crop' });
-    faces.append(el('div', { class: 'face ' + face.conf }, crop, select, el('span', { class: 'badge' }, `${i + 1}: ${hint}`)));
+    faces.append(
+      el('div', { class: 'face ' + face.conf },
+        el('div', { class: 'pair' }, crop, ref),
+        select,
+        el('span', { class: 'badge' }, `${i + 1}: ${scores}`)),
+    );
     cropInto(crop, src, face.box);
+    showReference(ref, select.value);
   });
 
-  const extra = el('input', { type: 'text', value: state.extra, placeholder: 'например: p03, p11' });
+  const extra = el('input', { type: 'text', value: state.extra, placeholder: 'коды через запятую: p003, p011' });
   extra.addEventListener('input', () => update());
-  const needsCheck = !photo.reviewed && photo.faces.some((f) => f.conf !== 'SURE');
+  const hintsLine = el('div', { class: 'hints' });
+  const missingHints = () => photo.hints.filter((h) => !people().includes(h));
   const card = el(
     'div',
     { class: 'photo' },
@@ -124,6 +155,7 @@ function addPhoto(photo) {
       'div',
       { class: 'details' },
       el('h2', {}, photo.file + (photo.faces.length ? '' : ' — лица не найдены')),
+      hintsLine,
       faces,
       el('div', { class: 'extra' }, el('span', {}, 'Есть на фото, но не найдены:'), extra),
     ),
@@ -132,13 +164,24 @@ function addPhoto(photo) {
   function people() {
     return [...selects.map((s) => s.value).filter((v) => v !== ''), ...parseExtra(extra.value)];
   }
+  const needsCheck =
+    !photo.reviewed && (photo.faces.some((f) => f.conf !== 'SURE') || missingHints().length > 0);
 
   function update(save = true) {
     const all = people();
     const duplicates = new Set(all.filter((p, i) => all.indexOf(p) !== i));
     for (const select of selects) select.classList.toggle('invalid', duplicates.has(select.value));
-    const unknown = parseExtra(extra.value).filter((p) => !DATA.people.includes(p) || duplicates.has(p));
+    const unknown = parseExtra(extra.value).filter((p) => !(p in PEOPLE) || duplicates.has(p));
     extra.classList.toggle('invalid', unknown.length > 0);
+    const missing = new Set(missingHints());
+    hintsLine.replaceChildren();
+    if (photo.hints.length) {
+      hintsLine.append('По подписи: ');
+      photo.hints.forEach((h, i) => {
+        if (i) hintsLine.append(', ');
+        hintsLine.append(el('span', missing.has(h) ? { class: 'missing' } : {}, label(h)));
+      });
+    }
     if (save) {
       edits[photo.file] = { faces: selects.map((s) => s.value), extra: extra.value };
       saveEdits(STORE_KEY, edits);

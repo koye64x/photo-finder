@@ -18,7 +18,8 @@ import kotlin.system.exitProcess
  *
  * - `selfies`: groups the flat guest-camera/ selfies by person and writes a review page;
  * - `apply-selfies <csv>`: moves the selfies into guest-camera/<person>/ as listed in the reviewed CSV;
- * - `events`: proposes who is on each event photo and writes a review page that exports labels.csv.
+ * - `events`: proposes who is on each event photo and writes a review page that exports labels.csv;
+ * - `import-catalog <dir>`: imports the collector's catalog of public photos (see [CatalogImport]).
  *
  * Review pages go to testdata/.labeling/ and reference the photos in place: no face crops or embeddings are
  * written to disk or printed.
@@ -36,10 +37,32 @@ fun main(args: Array<String>) {
     try {
         runBlocking {
             when (options.command) {
-                "selfies" -> tool.selfies()
-                "apply-selfies" -> tool.applySelfies(File(options.argument ?: error("apply-selfies needs a CSV path")))
-                "events" -> tool.events()
-                else -> throw IllegalArgumentException("Unknown command ${options.command}")
+                "selfies" -> {
+                    tool.selfies()
+                }
+
+                "apply-selfies" -> {
+                    tool.applySelfies(File(options.argument ?: error("apply-selfies needs a CSV path")))
+                }
+
+                "events" -> {
+                    tool.events()
+                }
+
+                "auto-labels" -> {
+                    tool.autoLabels()
+                }
+
+                "import-catalog" -> {
+                    CatalogImport(
+                        File("testdata").canonicalFile,
+                        File(options.argument ?: error("import-catalog needs the catalog folder")),
+                    ).run()
+                }
+
+                else -> {
+                    throw IllegalArgumentException("Unknown command ${options.command}")
+                }
             }
         }
     } catch (e: IllegalStateException) {
@@ -54,6 +77,10 @@ private val USAGE =
       selfies                 group guest-camera/*.jpg by person -> testdata/.labeling/selfies.html
       apply-selfies <csv>     move selfies into guest-camera/<person>/ as listed in the reviewed selfies.csv
       events                  propose labels for event-photos/ -> testdata/.labeling/events.html
+      auto-labels             write labels.csv from faces where the model and the caption agree,
+                              other possible appearances to labels-unverified.csv (not scored)
+      import-catalog <dir>    import a collector catalog (people_list.txt, sources.csv, people_info.txt):
+                              people.csv, guest-camera/<code>/, caption-hints.csv, SOURCES.md
     Options:
       --model auraface|sface  embedding model (default: auraface if present in models/, else sface)
       --cluster <cos>         selfies: merge threshold of the groups
@@ -161,52 +188,77 @@ private class LabelingTool(
 
     fun applySelfies(csv: File) {
         check(csv.isFile) { "No such file: ${csv.path}" }
-        // Validate the whole file before moving anything.
         val moves =
             csv
                 .readLines()
-                .withIndex()
                 .drop(1)
-                .filter { it.value.isNotBlank() }
-                .map { (lineNo, line) ->
-                    val cells = line.split(',').map { it.trim() }
-                    val name = cells[0]
-                    val person = cells.getOrElse(1) { "" }
-                    check(person in SKIP_CODES || PERSON_CODE.matches(person)) {
-                        "Line ${lineNo + 1}: invalid person code '$person'"
-                    }
-                    check(!name.contains('/') && !name.contains('\\')) { "Line ${lineNo + 1}: unexpected path '$name'" }
-                    name to person
-                }.filter { (_, person) -> person !in SKIP_CODES }
-        val (present, missing) = moves.partition { (name, _) -> guestCamera.resolve(name).isFile }
-        missing.forEach { (name, _) -> println("Skipped $name: not in ${guestCamera.path} (already moved?)") }
-        for ((name, person) in present) {
-            check(!guestCamera.resolve(person).resolve(name).exists()) { "Already exists: $person/$name" }
-        }
-        for ((name, person) in present) {
-            val target = guestCamera.resolve(person).apply { mkdirs() }.resolve(name)
-            check(guestCamera.resolve(name).renameTo(target)) { "Could not move $name" }
-        }
-        println("Moved ${present.size} selfies into ${guestCamera.path}/<person>/")
+                .filter { it.isNotBlank() }
+                .map { line -> line.split(',').map { it.trim() }.let { it[0] to it.getOrElse(1) { "" } } }
+                .filter { (_, person) -> person !in SKIP_CODES }
+        val moved = moveSelfies(guestCamera, moves)
+        println("Moved $moved selfies into ${guestCamera.path}/<person>/")
         println("Next: ./gradlew :tools:labeling:run --args=\"events\"")
     }
 
     suspend fun events() {
+        val labeled = readLabels(testdata.resolve(LABELS))
+        val (portraits, pages) = draftEvents(labeled)
+        val page = ReviewPages.events(portraits, pages, "../event-photos/", "../guest-camera/")
+        val file = write("events.html", page)
+        val byConfidence = pages.flatMap { it.faces }.groupingBy { it.assignment.confidence }.eachCount()
+        println("${pages.size} photos, faces: $byConfidence, already labeled photos: ${labeled.size}")
+        println("Review: ${file.path}")
+    }
+
+    /** Writes labels.csv (model and caption agree) and labels-unverified.csv (possible, not confirmed). */
+    suspend fun autoLabels() {
+        val labelsFile = testdata.resolve(LABELS)
+        check(readLabels(labelsFile).isEmpty()) { "${labelsFile.path} already has labels: move it away first" }
+        val (_, pages) = draftEvents(emptyMap())
+        val auto = autoLabels(pages)
+        labelsFile.writeText(pairsCsv(auto.confirmed))
+        testdata.resolve(UNVERIFIED).writeText(pairsCsv(auto.unverified))
+        val people =
+            auto.confirmed.values
+                .flatten()
+                .toSet()
+        println(
+            "Confirmed: ${auto.confirmed.values.sumOf { it.size }} pairs on ${auto.confirmed.size} photos, " +
+                "${people.size} people -> $LABELS",
+        )
+        println("Unverified: ${auto.unverified.values.sumOf { it.size }} pairs -> $UNVERIFIED (not scored)")
+    }
+
+    private suspend fun draftEvents(labeled: Map<String, Set<String>>): Pair<List<PersonInfo>, List<EventPhoto>> {
         val people = guestCamera.personDirs()
         check(people.isNotEmpty()) { "No guest-camera/<person>/ folders yet: run selfies and apply-selfies first" }
         val photos = eventPhotos.images()
         check(photos.isNotEmpty()) { "No photos in ${eventPhotos.path}" }
-        val labeled = readLabels(testdata.resolve("labels.csv"))
         val thresholds =
             AssignThresholds(sure = options.sure ?: model.sure, maybe = options.maybe ?: model.maybe)
 
+        val names = ReferenceFiles.readPeople(testdata)
+        val hints = ReferenceFiles.readHints(testdata)
+
         // Queries as in AccuracyTest: the largest face of each selfie, averaged per person.
         val queries = mutableMapOf<String, FaceEmbedding>()
+        val portraits = mutableListOf<PersonInfo>()
         withAnalyzer(AnalyzerConfig()) { analyzer ->
             for (dir in people) {
-                val embeddings = dir.images().mapNotNull { analyzer.analyzePhoto(it.readBytes()).largest()?.embedding }
-                if (embeddings.isEmpty()) println("Warning: no face in any selfie of ${dir.name}")
-                if (embeddings.isNotEmpty()) queries[dir.name] = FaceEmbedding.average(embeddings)
+                val faces =
+                    dir.images().mapNotNull { file ->
+                        analyzer.analyzePhoto(file.readBytes()).largest()?.let {
+                            file to
+                                it
+                        }
+                    }
+                if (faces.isEmpty()) {
+                    println("Warning: no face in any selfie of ${dir.name}")
+                    continue
+                }
+                queries[dir.name] = FaceEmbedding.average(faces.map { it.second.embedding })
+                val (file, face) = faces.first()
+                portraits += PersonInfo(dir.name, names[dir.name].orEmpty(), "${dir.name}/${file.name}", face.box)
             }
         }
         // Larger input and no size filter than the app uses: labels should list small faces too.
@@ -215,18 +267,24 @@ private class LabelingTool(
             photos.forEachIndexed { i, photo ->
                 progress("Event photos", i, photos.size)
                 val faces = analyzer.analyzePhoto(photo.readBytes())
-                val proposed = assignFaces(faces.map { it.embedding }, queries, thresholds)
+                val photoHints = hints[photo.name].orEmpty()
+                val proposed =
+                    applyCaptionHints(assignFaces(faces.map { it.embedding }, queries, thresholds), photoHints)
                 val existing = labeled[photo.name]
                 val reconciled = if (existing == null) proposed else reconcileWithLabels(proposed, existing)
                 val extra = existing.orEmpty() - reconciled.mapNotNull { it.person }.toSet()
                 val reviewFaces = faces.zip(reconciled) { face, assignment -> EventFace(face.box, assignment) }
-                pages += EventPhoto(photo.name, reviewFaces, extra.sorted(), reviewed = existing != null)
+                pages +=
+                    EventPhoto(
+                        photo.name,
+                        reviewFaces,
+                        extra.sorted(),
+                        reviewed = existing != null,
+                        hints = photoHints.sorted(),
+                    )
             }
         }
-        val file = write("events.html", ReviewPages.events(queries.keys.sorted(), pages, "../event-photos/"))
-        val byConfidence = pages.flatMap { it.faces }.groupingBy { it.assignment.confidence }.eachCount()
-        println("${photos.size} photos, faces: $byConfidence, already labeled photos: ${labeled.size}")
-        println("Review: ${file.path}")
+        return portraits to pages
     }
 
     private suspend fun withAnalyzer(
@@ -263,37 +321,13 @@ private class LabelingTool(
         if (index % PROGRESS_STEP == 0 || index == total - 1) println("$label: ${index + 1}/$total")
     }
 
-    private fun List<AnalyzedFace>.largest() = maxByOrNull { it.box.width * it.box.height }
-
-    private fun File.images() =
-        listFiles { f -> f.isFile && f.extension.lowercase() in IMAGE_EXTENSIONS }.orEmpty().sortedBy { it.name }
-
-    private fun File.personDirs() =
-        listFiles { f -> f.isDirectory && !f.name.startsWith(".") }.orEmpty().sortedBy { it.name }
-
-    private fun File.isModel() = length() > LFS_POINTER_MAX_SIZE
-
-    private fun readLabels(file: File): Map<String, Set<String>> =
-        if (!file.isFile) {
-            emptyMap()
-        } else {
-            file
-                .readLines()
-                .drop(1)
-                .filter { it.isNotBlank() }
-                .map { line -> line.split(',').map { it.trim() } }
-                .groupBy({ it[0] }, { it[1] })
-                .mapValues { it.value.toSet() }
-        }
-
     private companion object {
         const val DETECTOR = "yunet_2023mar.onnx"
-        const val LFS_POINTER_MAX_SIZE = 1024L
+        const val LABELS = "labels.csv"
+        const val UNVERIFIED = "labels-unverified.csv"
         const val LABELING_MAX_SIDE = 2048
         const val LABELING_MIN_FACE = 0f
         const val PROGRESS_STEP = 10
-        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png")
-        val PERSON_CODE = Regex("[A-Za-z0-9_-]+")
         val SKIP_CODES = setOf("", "-")
     }
 }

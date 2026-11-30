@@ -92,7 +92,7 @@ class LabelingLogicTest {
         val box = BoundingBox(0.1f, 0.2f, 0.3f, 0.4f)
         val page =
             ReviewPages.events(
-                people = listOf("p01"),
+                people = listOf(PersonInfo("p01", "Name", "p01/a.jpg", box)),
                 photos =
                     listOf(
                         EventPhoto(
@@ -103,6 +103,7 @@ class LabelingLogicTest {
                         ),
                     ),
                 photoPrefix = "../event-photos/",
+                selfiePrefix = "../guest-camera/",
             )
 
         assertTrue("\"file\":\"a\\\"<\\/script>.jpg\"" in page)
