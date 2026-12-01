@@ -32,6 +32,8 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
                     withHostTest {}
                     withDeviceTest {
                         instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+                        // AndroidJUnitRunner can report usage to Google Analytics; no network (AGENTS.md, rule 1).
+                        instrumentationRunnerArguments["disableAnalytics"] = "true"
                     }
                 }
             }
@@ -45,6 +47,14 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
             sourceSets.getByName("commonTest").dependencies {
                 implementation(libs.library("kotlin-test"))
                 implementation(libs.library("kotlinx-coroutines-test"))
+            }
+            if (androidSdkAvailable) {
+                sourceSets.getByName("androidDeviceTest").dependencies {
+                    implementation(libs.library("kotlin-test"))
+                    implementation(libs.library("kotlinx-coroutines-test"))
+                    implementation(libs.library("androidx-test-runner"))
+                    implementation(libs.library("androidx-test-ext-junit"))
+                }
             }
         }
     }

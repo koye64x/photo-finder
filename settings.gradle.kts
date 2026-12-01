@@ -46,6 +46,7 @@ if (androidSdkAvailable) include(":androidApp")
 
 include(":core:ml")
 include(":core:db")
+include(":core:keys")
 include(":core:storage")
 include(":core:camera")
 

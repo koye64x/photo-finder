@@ -35,6 +35,8 @@
 :core:storage      EventStorage, PhotoId, PhotoRef — папка события на носителе
 :core:camera       FrameSource, CameraFrame, ListFrameSource (fake)
 :core:db           FaceIndex, IndexedFace, InMemoryFaceIndex (до SQLCipher)
+:core:keys         EventKeyStore, WrappedEventKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
+                   jvmMain: SoftwareKeyWrapper (ключи в памяти)
 :feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime
 :feature:session   EmbeddingAccumulator, FindMyPhotos — конвейер B
 :feature:print     PrintSelection — выбор и лимит печати
