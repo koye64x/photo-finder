@@ -66,6 +66,15 @@ jobs:
           name: accuracy
           path: feature/session/build/reports/accuracy/
           if-no-files-found: ignore
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: benchmark
+          path: |
+            core/ml/build/reports/benchmark/
+            feature/session/build/reports/benchmark/
+          if-no-files-found: ignore
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v5
