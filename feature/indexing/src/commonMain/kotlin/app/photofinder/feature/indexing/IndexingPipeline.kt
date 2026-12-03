@@ -2,7 +2,7 @@ package app.photofinder.feature.indexing
 
 import app.photofinder.core.db.FaceIndex
 import app.photofinder.core.db.IndexedFace
-import app.photofinder.core.storage.EventStorage
+import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 
@@ -25,7 +25,7 @@ fun selectPhotosToIndex(
  * for a user session and to limit thermal throttling. Platform schedulers (WorkManager etc.) call [runBatch].
  */
 class IndexingPipeline(
-    private val storage: EventStorage,
+    private val storage: PhotoFolder,
     private val index: FaceIndex,
     private val extractor: PhotoFaceExtractor,
 ) {

@@ -10,7 +10,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class WrappedEventKeyStoreTest {
+class WrappedFolderKeyStoreTest {
     /** Fake master keys: XOR with a per-alias byte plus a checksum, enough to test the store's logic. */
     private class FakeWrapper : KeyWrapper {
         val masters = HashMap<String, Byte>()
@@ -44,97 +44,97 @@ class WrappedEventKeyStoreTest {
     private val wrapper = FakeWrapper()
     private val blobs = InMemoryKeyBlobStore()
     private var counter = 0
-    private val store = WrappedEventKeyStore(wrapper, blobs) { size -> ByteArray(size) { (++counter).toByte() } }
-    private val event = EventId("wedding-2026")
+    private val store = WrappedFolderKeyStore(wrapper, blobs) { size -> ByteArray(size) { (++counter).toByte() } }
+    private val folder = FolderId("wedding-2026")
 
     @Test
     fun createdKeyCanBeReadBack() =
         runTest {
-            val created = store.create(event)
-            val read = assertNotNull(store.get(event))
+            val created = store.create(folder)
+            val read = assertNotNull(store.get(folder))
             assertContentEquals(created.copyBytes(), read.copyBytes())
-            assertEquals(EventKey.SIZE_BYTES, read.copyBytes().size)
+            assertEquals(FolderKey.SIZE_BYTES, read.copyBytes().size)
         }
 
     @Test
     fun blobDoesNotContainTheRawKey() =
         runTest {
-            val raw = store.create(event).copyBytes()
-            val blob = assertNotNull(blobs.read(event))
+            val raw = store.create(folder).copyBytes()
+            val blob = assertNotNull(blobs.read(folder))
             assertFalse(blob.asList().windowed(raw.size).any { it == raw.asList() })
         }
 
     @Test
-    fun eventWithoutKeyReturnsNull() = runTest { assertNull(store.get(event)) }
+    fun folderWithoutKeyReturnsNull() = runTest { assertNull(store.get(folder)) }
 
     @Test
     fun secondCreateFails() =
         runTest {
-            store.create(event)
-            assertFailsWith<IllegalStateException> { store.create(event) }
+            store.create(folder)
+            assertFailsWith<IllegalStateException> { store.create(folder) }
         }
 
     @Test
     fun destroyRemovesMasterKeyAndBlob() =
         runTest {
-            store.create(event)
-            store.destroy(event)
+            store.create(folder)
+            store.destroy(folder)
             assertTrue(wrapper.masters.isEmpty())
-            assertNull(blobs.read(event))
-            assertNull(store.get(event))
+            assertNull(blobs.read(folder))
+            assertNull(store.get(folder))
         }
 
     @Test
-    fun destroyWithoutKeyDoesNothing() = runTest { store.destroy(event) }
+    fun destroyWithoutKeyDoesNothing() = runTest { store.destroy(folder) }
 
     @Test
     fun lostMasterKeyIsReported() =
         runTest {
-            store.create(event)
+            store.create(folder)
             wrapper.masters.clear()
-            assertFailsWith<EventKeyLostException> { store.get(event) }
+            assertFailsWith<FolderKeyLostException> { store.get(folder) }
         }
 
     @Test
     fun tamperedBlobIsReported() =
         runTest {
-            store.create(event)
-            val blob = assertNotNull(blobs.read(event))
+            store.create(folder)
+            val blob = assertNotNull(blobs.read(folder))
             blob[blob.size / 2] = (blob[blob.size / 2] + 1).toByte()
-            blobs.write(event, blob)
-            assertFailsWith<EventKeyLostException> { store.get(event) }
+            blobs.write(folder, blob)
+            assertFailsWith<FolderKeyLostException> { store.get(folder) }
         }
 
     @Test
     fun unknownFormatIsReported() =
         runTest {
-            store.create(event)
-            blobs.write(event, byteArrayOf(99) + assertNotNull(blobs.read(event)).copyOfRange(1, 34))
-            assertFailsWith<EventKeyLostException> { store.get(event) }
+            store.create(folder)
+            blobs.write(folder, byteArrayOf(99) + assertNotNull(blobs.read(folder)).copyOfRange(1, 34))
+            assertFailsWith<FolderKeyLostException> { store.get(folder) }
         }
 
     @Test
-    fun eventsHaveSeparateKeys() =
+    fun foldersHaveSeparateKeys() =
         runTest {
-            val other = EventId("conference")
-            val a = store.create(event).copyBytes()
+            val other = FolderId("conference")
+            val a = store.create(folder).copyBytes()
             val b = store.create(other).copyBytes()
             assertFalse(a.contentEquals(b))
-            store.destroy(event)
+            store.destroy(folder)
             assertContentEquals(b, assertNotNull(store.get(other)).copyBytes())
         }
 
     @Test
     fun wipeClearsKeyAndToStringHidesIt() {
-        val key = EventKey(ByteArray(EventKey.SIZE_BYTES) { 7 })
-        assertEquals("EventKey(***)", key.toString())
+        val key = FolderKey(ByteArray(FolderKey.SIZE_BYTES) { 7 })
+        assertEquals("FolderKey(***)", key.toString())
         key.wipe()
         assertTrue(key.copyBytes().all { it == 0.toByte() })
     }
 
     @Test
-    fun eventIdRejectsPathCharacters() {
-        assertFailsWith<IllegalArgumentException> { EventId("../x") }
-        assertFailsWith<IllegalArgumentException> { EventId("") }
+    fun folderIdRejectsPathCharacters() {
+        assertFailsWith<IllegalArgumentException> { FolderId("../x") }
+        assertFailsWith<IllegalArgumentException> { FolderId("") }
     }
 }

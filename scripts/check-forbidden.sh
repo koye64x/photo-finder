@@ -72,8 +72,9 @@ fi
 
 # Merged manifests include permissions and components contributed by dependencies.
 if [[ $merged -eq 1 ]]; then
-    manifests=$(find androidApp/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml \
-        2>/dev/null || true)
+    # The instrumentation test APK (debugAndroidTest, built by connectedAndroidTest) is never shipped.
+    manifests=$(find androidApp/build/intermediates -path '*merged_manifest*' -not -path '*AndroidTest*' \
+        -name AndroidManifest.xml 2>/dev/null || true)
     if [[ -z "$manifests" ]]; then
         report "no merged Android manifest found; run the Android build first" "androidApp/build/intermediates"
     else

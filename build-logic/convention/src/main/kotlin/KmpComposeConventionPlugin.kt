@@ -19,5 +19,12 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                 implementation(libs.library("compose-ui-tooling-preview"))
             }
         }
+
+        // Compose Multiplatform 1.12.2 registers this task for the KMP androidDeviceTest component but never wires
+        // its outputDirectory, so `connectedAndroidTest` fails validation. UI modules have no device tests yet;
+        // remove this once Compose wires the task or a UI module gets device tests that need Compose resources.
+        tasks
+            .matching { it.name == "copyAndroidDeviceTestComposeResourcesToAndroidAssets" }
+            .configureEach { enabled = false }
     }
 }

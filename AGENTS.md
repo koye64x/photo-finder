@@ -14,15 +14,15 @@
 
 ## Статус
 
-Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с JVM-адаптерами ONNX Runtime и ImageIO. Тест точности написан, но эталонного набора ещё нет. Платформенные адаптеры Android/iOS (CameraX, SAF, SQLCipher, ONNX Runtime, печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
+Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с JVM-адаптерами ONNX Runtime и ImageIO. Тест точности написан, но эталонного набора ещё нет. Есть ключи папок (Android Keystore), зашифрованный индекс лиц на SQLDelight + SQLCipher (Android и JVM, iOS-драйвера пока нет) и SAF-адаптер папки с фото (`SafPhotoFolder`). Остальные платформенные адаптеры (CameraX, ONNX Runtime для Android, печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
 
 ## Жёсткие правила
 
 Нарушение любого из них — блокер для PR. Часть правил проверяет `scripts/check-forbidden.sh` (запускается в CI).
 
 1. **Никакой сети наружу.** Нет аналитики, краш-репортов, загрузки моделей, обращений к API. Исключение одно: локальный HTTP-сервер Ktor для раздачи фото по QR в локальной сети. Новая зависимость не должна тянуть телеметрию (Firebase, Crashlytics, Play Services и т. п.).
-2. **Данные только на внешнем носителе.** Фото, индекс лиц и списки печати хранятся в папке события, выбранной через SAF (`ACTION_OPEN_DOCUMENT_TREE`) / `UIDocumentPicker`. Во внутреннюю память не пишутся ни фото, ни биометрия. Без носителя приложение не работает.
-3. **Биометрия.** Индекс лиц — только в SQLCipher с ключом события из Android Keystore / Keychain. Вектор пользователя живёт только в памяти и удаляется после «Готово». «Завершить мероприятие» удаляет индекс и уничтожает ключ. `android:allowBackup="false"`. Векторы, кропы лиц и кадры камеры не пишутся в логи и на диск.
+2. **Данные только на внешнем носителе.** Фото лежат в папке на съёмном носителе, выбранной через SAF (`ACTION_OPEN_DOCUMENT_TREE`) / `UIDocumentPicker`. Индекс лиц и списки печати хранятся на том же носителе, в папке приложения (на Android `Android/data/<пакет>/files/folders/...`, см. `SafPhotoFolder.dataDir`): SQLite не может открыть файл через SAF. Во внутреннюю память не пишутся ни фото, ни биометрия, временные таблицы SQLite держатся в памяти. Без носителя приложение не работает; по сигналу извлечения (`PhotoFolder.availability` = `false`) индекс и открытые фото закрываются сразу, иначе система завершит процесс.
+3. **Биометрия.** Индекс лиц — только в SQLCipher с ключом папки из Android Keystore / Keychain. Вектор пользователя живёт только в памяти и удаляется после «Готово». Мероприятия как сущности нет: выбрали папку с фото — работаем; индекс и ключ приложение не удаляет (решение 03.12.2026), индекс читается только на этом устройстве. `android:allowBackup="false"`. Векторы, кропы лиц и кадры камеры не пишутся в логи и на диск.
 4. **Разрешения.** Не запрашивать `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`, геолокацию, контакты. Разрешения камеры и локальной сети добавляются вместе с соответствующими функциями.
 5. **Единый ML-рантайм.** Детекция (YuNet) и эмбеддинги (AuraFace или SFace, выбор по тесту точности) работают на одних моделях и одном рантайме (ONNX Runtime) на всех платформах. Не использовать ML Kit и Apple Vision: векторы и пороги должны совпадать на всех платформах и в JVM-тестах.
 6. **Логика в `commonMain`.** В `androidMain` / `iosMain` / `jvmMain` только тонкие адаптеры к системным API за интерфейсами из `commonMain`.
@@ -32,10 +32,13 @@
 ```
 :core:ml           FaceEmbedding, FaceMatcher (поиск, пороги, расширение запроса), FaceAnalyzer, YuNetDetector,
                    ModelFaceEmbedder, выравнивание, EXIF; jvmMain: OrtInferenceSession, ImageIoPhotoDecoder
-:core:storage      EventStorage, PhotoId, PhotoRef — папка события на носителе
+:core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; androidMain: SafPhotoFolder (фото
+                   через SAF, dataDir на той же карте, сигнал извлечения), FolderGrants (доступ между запусками)
 :core:camera       FrameSource, CameraFrame, ListFrameSource (fake)
-:core:db           FaceIndex, IndexedFace, InMemoryFaceIndex (до SQLCipher)
-:core:keys         EventKeyStore, WrappedEventKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
+:core:db           FaceIndex, IndexedFace, InMemoryFaceIndex, SqlFaceIndex (SQLDelight, схема FaceIndex.sq);
+                   openFaceIndexDriver: SQLCipher 4 с сырым ключом папки (androidMain: sqlcipher-android,
+                   jvmMain: io.github.willena:sqlite-jdbc); fixtures/ — файл индекса для кроссплатформенного теста
+:core:keys         FolderKeyStore, WrappedFolderKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
                    jvmMain: SoftwareKeyWrapper (ключи в памяти)
 :feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime
 :feature:session   EmbeddingAccumulator, FindMyPhotos — конвейер B
@@ -88,6 +91,8 @@ testdata/          эталонный набор: клон приватного 
 bash scripts/check-forbidden.sh         # проверка запрещённых SDK и разрешений
 ./gradlew connectedAndroidTest          # инструментальные тесты: нужны Android SDK и эмулятор
 ```
+
+**Эмулятор.** Тесты SAF и индекса на носителе (`SafPhotoFolderTest`, `FaceIndexOnSafStorageTest`) требуют съёмный том, иначе пропускаются. На эмуляторе он создаётся так: `adb shell sm set-virtual-disk true`, затем `adb shell sm partition <диск из sm list-disks> public`. Тесты сами выбирают папку в системном пикере (UiAutomator) и отключают/подключают том (`sm unmount/mount`).
 
 **Android SDK.** Без SDK (нет `ANDROID_HOME` / `sdk.dir` в `local.properties`) сборка выводит предупреждение, отключает Android-таргеты и не подключает `:androidApp`. JVM-часть при этом собирается и тестируется. Android-сборку проверяет CI. Если меняешь Android-код без локального SDK, прямо скажи, что он не проверен.
 

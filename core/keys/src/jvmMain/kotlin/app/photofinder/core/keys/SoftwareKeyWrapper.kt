@@ -8,7 +8,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * [KeyWrapper] with AES-256-GCM master keys held in process memory: for tests and the desktop target, where there
- * is no secure hardware. Master keys are lost on exit, so events created here do not survive a restart.
+ * is no secure hardware. Master keys are lost on exit, so keys created here do not survive a restart.
  */
 class SoftwareKeyWrapper : KeyWrapper {
     private val masters = HashMap<String, SecretKey>()

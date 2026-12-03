@@ -4,9 +4,10 @@ import app.photofinder.core.db.InMemoryFaceIndex
 import app.photofinder.core.db.IndexedFace
 import app.photofinder.core.ml.BoundingBox
 import app.photofinder.core.ml.FaceEmbedding
-import app.photofinder.core.storage.EventStorage
+import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,8 +15,10 @@ import kotlin.test.assertEquals
 class IndexingPipelineTest {
     private class FakeStorage(
         var photos: List<PhotoRef>,
-    ) : EventStorage {
+    ) : PhotoFolder {
         override suspend fun isAvailable() = true
+
+        override val availability = flowOf(true)
 
         override suspend fun listPhotos() = photos
 

@@ -10,7 +10,7 @@ import kotlin.test.assertNull
 
 class SoftwareKeyWrapperTest {
     private val wrapper = SoftwareKeyWrapper()
-    private val plain = ByteArray(EventKey.SIZE_BYTES) { it.toByte() }
+    private val plain = ByteArray(FolderKey.SIZE_BYTES) { it.toByte() }
 
     @Test
     fun roundTripWithFreshIv() =
@@ -49,11 +49,11 @@ class SoftwareKeyWrapperTest {
     @Test
     fun fullCycleWithStore() =
         runTest {
-            val store = WrappedEventKeyStore(wrapper, InMemoryKeyBlobStore(), JavaSecureRandomBytes())
-            val event = EventId("e1")
-            val key = store.create(event).copyBytes()
-            assertContentEquals(key, assertNotNull(store.get(event)).copyBytes())
-            store.destroy(event)
-            assertNull(store.get(event))
+            val store = WrappedFolderKeyStore(wrapper, InMemoryKeyBlobStore(), JavaSecureRandomBytes())
+            val folder = FolderId("e1")
+            val key = store.create(folder).copyBytes()
+            assertContentEquals(key, assertNotNull(store.get(folder)).copyBytes())
+            store.destroy(folder)
+            assertNull(store.get(folder))
         }
 }

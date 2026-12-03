@@ -1,0 +1,157 @@
+package app.photofinder.core.storage
+
+import android.net.Uri
+import android.os.Environment
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Runs against a real folder on a removable volume, picked through the system picker (see [SafTestVolume]). */
+@RunWith(AndroidJUnit4::class)
+class SafPhotoFolderTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private lateinit var storage: SafPhotoFolder
+
+    @Before
+    fun setUp() {
+        assumeTrue("No removable storage mounted", volume != null)
+        volume!!.mount()
+        volume!!.clearFolder(FOLDER)
+        storage = SafPhotoFolder(context, tree)
+    }
+
+    @After
+    fun tearDown() {
+        volume?.mount()
+    }
+
+    @Test
+    fun grantSurvivesAsPersisted() {
+        assertTrue(tree in FolderGrants(context).persisted())
+    }
+
+    @Test
+    fun listsOnlyPhotosInTheFolder() =
+        runTest {
+            volume!!.writeFile(tree, "b.jpg", "image/jpeg", ByteArray(10))
+            volume!!.writeFile(tree, "a.heic", "image/heic", ByteArray(20))
+            volume!!.writeFile(tree, "notes.txt", "text/plain", ByteArray(5))
+
+            val photos = storage.listPhotos()
+
+            assertEquals(listOf("a.heic", "b.jpg"), photos.map { it.id.value })
+            assertEquals(listOf(20L, 10L), photos.map { it.sizeBytes })
+            assertTrue(photos.all { it.lastModifiedMillis > 0 })
+        }
+
+    @Test
+    fun readsPhotoBytes() =
+        runTest {
+            val bytes = ByteArray(1000) { it.toByte() }
+            volume!!.writeFile(tree, "a.jpg", "image/jpeg", bytes)
+
+            assertContentEquals(bytes, storage.readPhoto(PhotoId("a.jpg")))
+            assertFailsWith<PhotoNotFoundException> { storage.readPhoto(PhotoId("missing.jpg")) }
+        }
+
+    @Test
+    fun dataDirIsOnTheSameCardAndDeletedWithoutTouchingPhotos() =
+        runTest {
+            volume!!.writeFile(tree, "a.jpg", "image/jpeg", ByteArray(10))
+
+            val dir = storage.ensureDataDir()
+            File(dir, "faces.db").writeBytes(byteArrayOf(1, 2, 3))
+
+            assertTrue(dir.path.startsWith("/storage/${volume!!.uuid}/"), "Data dir $dir is not on the card")
+            assertTrue(Environment.isExternalStorageRemovable(dir))
+            assertEquals(dir, SafPhotoFolder(context, tree).dataDir, "Data dir must not change between openings")
+
+            storage.deleteDataDir()
+
+            assertFalse(dir.exists())
+            assertEquals(listOf("a.jpg"), volume!!.list(FOLDER))
+        }
+
+    @Test
+    fun rejectsFolderOnDeviceStorage() {
+        val deviceFolder = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADCIM")
+
+        assertFailsWith<UnsupportedFolderException> { SafPhotoFolder(context, deviceFolder) }
+    }
+
+    @Test
+    fun reportsEjectedStorage() =
+        runTest {
+            assertTrue(storage.isAvailable())
+
+            volume!!.unmount()
+
+            assertFalse(storage.isAvailable())
+            assertFailsWith<StorageUnavailableException> { storage.listPhotos() }
+            assertFailsWith<StorageUnavailableException> { storage.readPhoto(PhotoId("a.jpg")) }
+            assertFailsWith<StorageUnavailableException> { storage.dataDir }
+        }
+
+    // Real broadcasts arrive in real time: runBlocking, not runTest with its virtual clock.
+    @Test
+    fun availabilityFollowsEjectAndInsert() =
+        runBlocking {
+            val values = Channel<Boolean>(Channel.UNLIMITED)
+            val collector = launch(Dispatchers.Default) { storage.availability.collect { values.send(it) } }
+            try {
+                assertTrue(withTimeout(TIMEOUT_MS) { values.receive() })
+
+                volume!!.unmount()
+                assertFalse(withTimeout(TIMEOUT_MS) { values.receive() })
+
+                volume!!.mount()
+                assertTrue(withTimeout(TIMEOUT_MS) { values.receive() })
+            } finally {
+                collector.cancel()
+            }
+        }
+
+    companion object {
+        private const val FOLDER = "photofinder-saf-test"
+        private const val TIMEOUT_MS = 20_000L
+
+        private var volume: SafTestVolume? = null
+        private lateinit var tree: Uri
+
+        @BeforeClass
+        @JvmStatic
+        fun pickFolder() {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val found = SafTestVolume.find(context) ?: return
+            tree = found.pickNewFolder(FOLDER)
+            volume = found // Set last: cleanup runs only for a folder that was actually picked.
+        }
+
+        @AfterClass
+        @JvmStatic
+        fun deleteFolder() {
+            volume?.run {
+                mount()
+                deleteFolder(FOLDER, tree)
+            }
+        }
+    }
+}

@@ -12,8 +12,8 @@ data class IndexedFace(
 )
 
 /**
- * Face index of one event. Production implementation: SQLite + SQLCipher on the external storage,
- * key in Android Keystore / Keychain. [clear] is called on "Finish event" together with key destruction.
+ * Face index of one photo folder. Production implementation: SQLite + SQLCipher on the external storage,
+ * key in Android Keystore / Keychain. The app never deletes face data on its own; [clear] serves rebuilding the index.
  */
 interface FaceIndex {
     /** Replaces all faces of [photo] (re-indexing a changed file). A photo without faces is still recorded. */

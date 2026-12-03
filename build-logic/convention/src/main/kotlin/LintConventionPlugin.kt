@@ -1,3 +1,4 @@
+import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -21,6 +22,11 @@ class LintConventionPlugin : Plugin<Project> {
             buildUponDefaultConfig.set(true)
             config.setFrom(rootProject.file("config/detekt/detekt.yml"))
             parallel.set(true)
+        }
+
+        // Generated sources (SQLDelight) are added to the source sets; analyze only hand-written code.
+        tasks.withType(Detekt::class.java).configureEach {
+            exclude { it.file.path.contains("${java.io.File.separator}build${java.io.File.separator}") }
         }
 
         // In KMP modules plain `detekt` only covers src/main; make it run every per-source-set task

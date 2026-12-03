@@ -15,14 +15,14 @@ import kotlin.test.assertNull
 @RunWith(AndroidJUnit4::class)
 class AndroidKeystoreKeyWrapperTest {
     private val wrapper = AndroidKeystoreKeyWrapper()
-    private val plain = ByteArray(EventKey.SIZE_BYTES) { it.toByte() }
+    private val plain = ByteArray(FolderKey.SIZE_BYTES) { it.toByte() }
     private val alias = "photofinder.test.wrapper"
 
     @After
     fun cleanUp() =
         runTest {
             wrapper.delete(alias)
-            wrapper.delete("photofinder.event.device-test")
+            wrapper.delete("photofinder.folder.device-test")
         }
 
     @Test
@@ -55,11 +55,11 @@ class AndroidKeystoreKeyWrapperTest {
     @Test
     fun fullCycleWithStore() =
         runTest {
-            val store = WrappedEventKeyStore(wrapper, InMemoryKeyBlobStore(), JavaSecureRandomBytes())
-            val event = EventId("device-test")
-            val key = store.create(event).copyBytes()
-            assertContentEquals(key, assertNotNull(store.get(event)).copyBytes())
-            store.destroy(event)
-            assertNull(store.get(event))
+            val store = WrappedFolderKeyStore(wrapper, InMemoryKeyBlobStore(), JavaSecureRandomBytes())
+            val folder = FolderId("device-test")
+            val key = store.create(folder).copyBytes()
+            assertContentEquals(key, assertNotNull(store.get(folder)).copyBytes())
+            store.destroy(folder)
+            assertNull(store.get(folder))
         }
 }

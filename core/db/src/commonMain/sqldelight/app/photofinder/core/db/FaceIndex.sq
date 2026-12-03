@@ -1,0 +1,41 @@
+-- Face index of one event, stored in the event folder and encrypted with SQLCipher.
+-- The same file is read on Android, iOS and JVM: change the schema only together with a migration (.sqm)
+-- and a new fixture in core/db/fixtures.
+
+CREATE TABLE photo (
+    id TEXT NOT NULL PRIMARY KEY,
+    last_modified INTEGER NOT NULL
+);
+
+-- Embedding: L2-normalized float32 values, little-endian (see EmbeddingCodec).
+CREATE TABLE face (
+    photo_id TEXT NOT NULL REFERENCES photo(id),
+    box_left REAL NOT NULL,
+    box_top REAL NOT NULL,
+    box_right REAL NOT NULL,
+    box_bottom REAL NOT NULL,
+    embedding BLOB NOT NULL
+);
+
+CREATE INDEX face_photo_id ON face(photo_id);
+
+upsertPhoto:
+INSERT OR REPLACE INTO photo(id, last_modified) VALUES (?, ?);
+
+insertFace:
+INSERT INTO face(photo_id, box_left, box_top, box_right, box_bottom, embedding) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteFacesOf:
+DELETE FROM face WHERE photo_id = ?;
+
+indexedPhotos:
+SELECT id, last_modified FROM photo;
+
+allFaces:
+SELECT photo_id, box_left, box_top, box_right, box_bottom, embedding FROM face ORDER BY rowid;
+
+deleteAllFaces:
+DELETE FROM face;
+
+deleteAllPhotos:
+DELETE FROM photo;
