@@ -32,17 +32,29 @@ class AndroidFaceIndexDriverTest {
                 file.outputStream().use { input.copyTo(it) }
             }
 
-            SqlFaceIndex(openFaceIndexDriver(context, file, FaceIndexFixture.key)).use {
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
                 FaceIndexFixture.assertContent(it)
             }
         }
 
     @Test
+    fun migratesV1FileWrittenOnJvmAndKeepsIt() =
+        runTest {
+            javaClass.classLoader!!.getResourceAsStream(FaceIndexFixture.V1_RESOURCE)!!.use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+
+            FaceIndexFixture.assertV1KeptButNotSearched { openFaceIndexDriver(context, file, FaceIndexFixture.key) }
+        }
+
+    @Test
     fun writesAndReopens() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(context, file, FaceIndexFixture.key)).use { FaceIndexFixture.write(it) }
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.write(it)
+            }
 
-            SqlFaceIndex(openFaceIndexDriver(context, file, FaceIndexFixture.key)).use {
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
                 FaceIndexFixture.assertContent(it)
             }
             val bytes = file.readBytes()
@@ -52,7 +64,9 @@ class AndroidFaceIndexDriverTest {
     @Test
     fun wrongKeyFailsAndKeepsTheFile() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(context, file, FaceIndexFixture.key)).use { FaceIndexFixture.write(it) }
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.write(it)
+            }
             val sizeBefore = file.length()
             val otherKey = FaceIndexFixture.key.copyOf().also { it[0] = (it[0] + 1).toByte() }
 
@@ -61,7 +75,7 @@ class AndroidFaceIndexDriverTest {
             // Android's default error handler deletes "corrupt" databases; a wrong key must never wipe the index.
             assertTrue(file.exists(), "Index file was deleted")
             assertEquals(sizeBefore, file.length())
-            SqlFaceIndex(openFaceIndexDriver(context, file, FaceIndexFixture.key)).use {
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
                 FaceIndexFixture.assertContent(it)
             }
         }

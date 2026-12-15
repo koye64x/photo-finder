@@ -1,0 +1,8 @@
+-- Version 1 -> 2: record the vector space of the embeddings. Version 1 did not record it, so the table stays empty
+-- and such an index is not used for search (SqlFaceIndex.open reports a mismatch); its data is kept.
+CREATE TABLE embedding_space (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    model TEXT NOT NULL,
+    preprocessing INTEGER NOT NULL,
+    dimension INTEGER NOT NULL
+);

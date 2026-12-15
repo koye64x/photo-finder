@@ -1,17 +1,26 @@
 package app.photofinder.core.db
 
+import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.ml.BoundingBox
+import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 /**
- * Content of `fixtures/face-index-v1.db`: synthetic faces (no real biometrics) under a fixed test key.
- * The file was written on JVM by `SqlFaceIndexJvmTest.writeFixture`; every platform must read it back unchanged.
+ * Content of the fixture files: synthetic faces (no real biometrics) in [space] under a fixed test key.
+ * [RESOURCE] (schema 2) was written on JVM by `SqlFaceIndexJvmTest.writeFixture`; every platform must read it back
+ * unchanged. [V1_RESOURCE] holds the same content in schema 1, which did not record the space.
  */
 object FaceIndexFixture {
-    const val RESOURCE = "face-index-v1.db"
+    const val RESOURCE = "face-index-v2.db"
+    const val V1_RESOURCE = "face-index-v1.db"
+
+    /** A literal, not `EmbedderSpec.SFACE.space`: the file keeps its space when the preprocessing version moves on. */
+    val space = EmbeddingSpace("sface-2021dec", preprocessing = 1, dimension = 128)
 
     val key = ByteArray(32) { (it * 11 + 5).toByte() }
 
@@ -42,6 +51,18 @@ object FaceIndexFixture {
             assertEquals(e.photoId, a.photoId)
             assertEquals(e.box, a.box)
             assertEquals(1f, e.embedding cosine a.embedding, absoluteTolerance = 1e-6f)
+        }
+    }
+
+    /** A schema 1 file opens (it is migrated), reports vectors of an unknown space, and keeps its data. */
+    suspend fun assertV1KeptButNotSearched(openDriver: () -> SqlDriver) {
+        val e = assertFailsWith<FaceIndexSpaceMismatchException> { SqlFaceIndex.open(openDriver(), space) }
+        assertNull(e.stored)
+        val driver = openDriver()
+        try {
+            assertEquals(photos.size.toLong(), FaceIndexDatabase(driver).faceIndexQueries.photoCount().executeAsOne())
+        } finally {
+            driver.close()
         }
     }
 

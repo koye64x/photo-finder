@@ -1,6 +1,15 @@
--- Face index of one event, stored in the event folder and encrypted with SQLCipher.
+-- Face index of one photo folder, stored in its data dir on the same card and encrypted with SQLCipher.
 -- The same file is read on Android, iOS and JVM: change the schema only together with a migration (.sqm)
 -- and a new fixture in core/db/fixtures.
+
+-- Vector space of every embedding in this file (see EmbeddingSpace): one row, written when the index is created.
+-- Added in schema version 2; files migrated from version 1 have no row, their vectors are of unknown origin.
+CREATE TABLE embedding_space (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    model TEXT NOT NULL,
+    preprocessing INTEGER NOT NULL,
+    dimension INTEGER NOT NULL
+);
 
 CREATE TABLE photo (
     id TEXT NOT NULL PRIMARY KEY,
@@ -39,3 +48,12 @@ DELETE FROM face;
 
 deleteAllPhotos:
 DELETE FROM photo;
+
+embeddingSpace:
+SELECT model, preprocessing, dimension FROM embedding_space WHERE id = 1;
+
+insertEmbeddingSpace:
+INSERT INTO embedding_space(id, model, preprocessing, dimension) VALUES (1, ?, ?, ?);
+
+photoCount:
+SELECT count(*) FROM photo;

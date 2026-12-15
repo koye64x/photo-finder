@@ -2,6 +2,7 @@ package app.photofinder.core.db
 
 import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.ml.BoundingBox
+import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
@@ -11,24 +12,92 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
 /**
- * [FaceIndex] on SQLDelight. Encryption comes from the [driver]: in production it is opened with SQLCipher and the
+ * [FaceIndex] on SQLDelight. Encryption comes from the driver: in production it is opened with SQLCipher and the
  * folder key (`openFaceIndexDriver` in jvmMain and androidMain), so the same file is
  * readable on every platform that has the key.
  *
- * The caller owns the driver and closes it with [close] when the folder is closed or the storage is ejected.
+ * Every file holds vectors of one [space] only, recorded when the index is created. Open it with [open]. Keep one
+ * file per space ([faceIndexFileName]): after a model or preprocessing change the app indexes into a new file next
+ * to the old one, which stays untouched (the app never deletes face data on its own).
+ *
+ * The index owns the driver and closes it with [close] when the folder is closed or the storage is ejected.
  */
-class SqlFaceIndex(
+class SqlFaceIndex private constructor(
     private val driver: SqlDriver,
-    private val ioContext: CoroutineContext = Dispatchers.IO,
+    val space: EmbeddingSpace,
+    private val ioContext: CoroutineContext,
 ) : FaceIndex,
     AutoCloseable {
     private val queries = FaceIndexDatabase(driver).faceIndexQueries
+
+    companion object {
+        /**
+         * Opens the index on [driver] for vectors of [space]. A new (empty) index records [space]. Throws
+         * [FaceIndexSpaceMismatchException] if the file holds vectors of another space or of an unknown one (schema
+         * version 1); the driver is closed then and the file is left as it is.
+         */
+        suspend fun open(
+            driver: SqlDriver,
+            space: EmbeddingSpace,
+            ioContext: CoroutineContext = Dispatchers.IO,
+        ): SqlFaceIndex {
+            val stored =
+                try {
+                    withContext(ioContext) { recordSpace(FaceIndexDatabase(driver).faceIndexQueries, space) }
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") e: Throwable,
+                ) {
+                    // Close on any failure, cancellation included: the caller never gets the driver back.
+                    driver.close()
+                    throw e
+                }
+            if (stored != space) {
+                driver.close()
+                throw FaceIndexSpaceMismatchException(stored = stored, expected = space)
+            }
+            return SqlFaceIndex(driver, space, ioContext)
+        }
+
+        /** The stored space; [space] is recorded first if the index is new. Null: data of an unknown space. */
+        private fun recordSpace(
+            queries: FaceIndexQueries,
+            space: EmbeddingSpace,
+        ): EmbeddingSpace? =
+            queries.transactionWithResult {
+                val stored =
+                    queries
+                        .embeddingSpace { model, preprocessing, dimension ->
+                            EmbeddingSpace(model, preprocessing.toInt(), dimension.toInt())
+                        }.executeAsOneOrNull()
+                when {
+                    stored != null -> {
+                        stored
+                    }
+
+                    queries.photoCount().executeAsOne() == 0L -> {
+                        queries.insertEmbeddingSpace(
+                            space.model,
+                            space.preprocessing.toLong(),
+                            space.dimension.toLong(),
+                        )
+                        space
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            }
+    }
 
     override suspend fun put(
         photo: PhotoRef,
         faces: List<IndexedFace>,
     ) {
         require(faces.all { it.photoId == photo.id }) { "All faces must belong to ${photo.id}" }
+        require(faces.all { it.embedding.dimension == space.dimension }) {
+            "Embeddings must have dimension ${space.dimension} of ${space.id}"
+        }
         withContext(ioContext) {
             queries.transaction {
                 queries.upsertPhoto(photo.id.value, photo.lastModifiedMillis)
@@ -81,6 +150,19 @@ class FaceIndexUnreadableException(
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+/**
+ * The index file holds vectors of another space than [expected]: another model or preprocessing version, or of an
+ * unknown space ([stored] is null: an index from schema version 1). It must not be searched with [expected] queries.
+ * The file is readable and intact: do not delete it, index into the file for [expected] instead ([faceIndexFileName]).
+ */
+class FaceIndexSpaceMismatchException(
+    val stored: EmbeddingSpace?,
+    val expected: EmbeddingSpace,
+) : Exception("Face index holds vectors of ${stored?.id ?: "an unknown space"}, expected ${expected.id}")
+
+/** File name of the face index for vectors of [space] in the folder data dir: one file per space. */
+fun faceIndexFileName(space: EmbeddingSpace): String = "faces-${space.id}.db"
 
 /** Embedding as little-endian float32: the on-disk format shared by all platforms. */
 internal object EmbeddingCodec {

@@ -31,13 +31,14 @@
 
 ```
 :core:ml           FaceEmbedding, FaceMatcher (поиск, пороги, расширение запроса), FaceAnalyzer, YuNetDetector,
-                   ModelFaceEmbedder, выравнивание, EXIF; jvmMain: OrtInferenceSession, ImageIoPhotoDecoder
+                   ModelFaceEmbedder, EmbeddingSpace, выравнивание, EXIF; jvmMain: OrtInferenceSession, ImageIoPhotoDecoder
 :core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; androidMain: SafPhotoFolder (фото
                    через SAF, dataDir на той же карте, сигнал извлечения), FolderGrants (доступ между запусками)
 :core:camera       FrameSource, CameraFrame, ListFrameSource (fake)
-:core:db           FaceIndex, IndexedFace, InMemoryFaceIndex, SqlFaceIndex (SQLDelight, схема FaceIndex.sq);
+:core:db           FaceIndex, IndexedFace, InMemoryFaceIndex, SqlFaceIndex (SQLDelight, схема FaceIndex.sq;
+                   один файл на EmbeddingSpace — модель, предобработка, размерность — записанный в самом файле);
                    openFaceIndexDriver: SQLCipher 4 с сырым ключом папки (androidMain: sqlcipher-android,
-                   jvmMain: io.github.willena:sqlite-jdbc); fixtures/ — файл индекса для кроссплатформенного теста
+                   jvmMain: io.github.willena:sqlite-jdbc); fixtures/ — файлы индекса для кроссплатформенного теста
 :core:keys         FolderKeyStore, WrappedFolderKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
                    jvmMain: SoftwareKeyWrapper (ключи в памяти)
 :feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime

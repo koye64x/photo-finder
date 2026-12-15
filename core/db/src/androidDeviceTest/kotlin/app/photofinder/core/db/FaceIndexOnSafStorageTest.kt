@@ -46,8 +46,8 @@ class FaceIndexOnSafStorageTest {
         runTest {
             val internalBefore = internalFiles()
 
-            SqlFaceIndex(openIndex()).use { FaceIndexFixture.write(it) }
-            SqlFaceIndex(openIndex()).use { FaceIndexFixture.assertContent(it) }
+            SqlFaceIndex.open(openIndex(), FaceIndexFixture.space).use { FaceIndexFixture.write(it) }
+            SqlFaceIndex.open(openIndex(), FaceIndexFixture.space).use { FaceIndexFixture.assertContent(it) }
 
             // Index and journal sit in the data dir on the card; nothing in internal storage or the photo folder.
             val dir = storage.dataDir
@@ -63,14 +63,14 @@ class FaceIndexOnSafStorageTest {
     @Test
     fun wrongKeyKeepsTheIndex() =
         runTest {
-            SqlFaceIndex(openIndex()).use { FaceIndexFixture.write(it) }
+            SqlFaceIndex.open(openIndex(), FaceIndexFixture.space).use { FaceIndexFixture.write(it) }
             val otherKey = FaceIndexFixture.key.copyOf().also { it[0] = (it[0] + 1).toByte() }
 
             assertFailsWith<FaceIndexUnreadableException> {
                 openFaceIndexDriver(context, indexFile(), otherKey)
             }
 
-            SqlFaceIndex(openIndex()).use { FaceIndexFixture.assertContent(it) }
+            SqlFaceIndex.open(openIndex(), FaceIndexFixture.space).use { FaceIndexFixture.assertContent(it) }
         }
 
     /**
@@ -81,7 +81,7 @@ class FaceIndexOnSafStorageTest {
     @Test
     fun closingOnEjectKeepsProcessAliveAndData() =
         runBlocking {
-            val index = SqlFaceIndex(openIndex())
+            val index = SqlFaceIndex.open(openIndex(), FaceIndexFixture.space)
             FaceIndexFixture.write(index)
             val watching = CompletableDeferred<Unit>()
             val closed = CompletableDeferred<Unit>()
@@ -103,7 +103,7 @@ class FaceIndexOnSafStorageTest {
             watcher.cancel()
             volume!!.mount()
 
-            SqlFaceIndex(openIndex()).use { FaceIndexFixture.assertContent(it) }
+            SqlFaceIndex.open(openIndex(), FaceIndexFixture.space).use { FaceIndexFixture.assertContent(it) }
         }
 
     private suspend fun indexFile() = File(storage.ensureDataDir(), INDEX_FILE)

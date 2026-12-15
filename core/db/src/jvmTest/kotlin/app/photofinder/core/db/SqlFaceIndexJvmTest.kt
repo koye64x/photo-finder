@@ -1,6 +1,7 @@
 package app.photofinder.core.db
 
 import app.photofinder.core.ml.BoundingBox
+import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
@@ -20,6 +21,7 @@ class SqlFaceIndexJvmTest {
     private val dir: Path = Files.createTempDirectory("face-index-test")
     private val file: Path = dir.resolve("faces.db")
     private val key = ByteArray(32) { (it * 7 + 3).toByte() }
+    private val space = EmbeddingSpace("sface-2021dec", preprocessing = 1, dimension = 128)
 
     @AfterTest
     fun cleanUp() {
@@ -30,7 +32,7 @@ class SqlFaceIndexJvmTest {
     @Test
     fun storesAndReadsFaces() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f), face("a.jpg", 2f)))
                 index.put(photo("empty.jpg", 200), emptyList())
 
@@ -45,7 +47,7 @@ class SqlFaceIndexJvmTest {
     @Test
     fun putReplacesFacesOfChangedPhoto() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f), face("a.jpg", 2f)))
                 index.put(photo("a.jpg", 300), listOf(face("a.jpg", 3f)))
 
@@ -57,7 +59,7 @@ class SqlFaceIndexJvmTest {
     @Test
     fun rejectsFacesOfAnotherPhoto() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 assertFailsWith<IllegalArgumentException> { index.put(photo("a.jpg", 1), listOf(face("b.jpg", 1f))) }
                 assertTrue(index.indexedPhotos().isEmpty())
             }
@@ -66,9 +68,13 @@ class SqlFaceIndexJvmTest {
     @Test
     fun survivesReopen() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { it.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f))) }
+            SqlFaceIndex
+                .open(
+                    openFaceIndexDriver(file, key),
+                    space,
+                ).use { it.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f))) }
 
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 assertEquals(setOf(PhotoId("a.jpg")), index.indexedPhotos().keys)
                 assertEquals(1, index.allFaces().size)
             }
@@ -77,7 +83,7 @@ class SqlFaceIndexJvmTest {
     @Test
     fun clearRemovesEverything() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f)))
                 index.clear()
 
@@ -87,9 +93,66 @@ class SqlFaceIndexJvmTest {
         }
 
     @Test
+    fun newIndexRecordsItsSpace() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { it.put(photo("a.jpg", 1), emptyList()) }
+
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { assertEquals(space, it.space) }
+        }
+
+    @Test
+    fun refusesIndexOfAnotherSpaceAndKeepsIt() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use {
+                it.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f)))
+            }
+            val auraFace = EmbeddingSpace("auraface-v1", preprocessing = 1, dimension = 512)
+            val newerPreprocessing = space.copy(preprocessing = 2)
+
+            for (other in listOf(auraFace, newerPreprocessing)) {
+                val e =
+                    assertFailsWith<FaceIndexSpaceMismatchException> {
+                        SqlFaceIndex.open(openFaceIndexDriver(file, key), other)
+                    }
+                assertEquals(space, e.stored)
+                assertEquals(other, e.expected)
+            }
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { assertEquals(1, it.allFaces().size) }
+        }
+
+    @Test
+    fun emptyIndexKeepsItsSpaceAfterClear() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { it.clear() }
+
+            assertFailsWith<FaceIndexSpaceMismatchException> {
+                SqlFaceIndex.open(openFaceIndexDriver(file, key), space.copy(model = "auraface-v1", dimension = 512))
+            }
+        }
+
+    @Test
+    fun rejectsEmbeddingsOfAnotherDimension() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
+                val wide = IndexedFace(PhotoId("a.jpg"), box(1f), FaceEmbedding.of(FloatArray(512) { 1f }))
+                assertFailsWith<IllegalArgumentException> { index.put(photo("a.jpg", 1), listOf(wide)) }
+                assertTrue(index.indexedPhotos().isEmpty())
+            }
+        }
+
+    @Test
+    fun indexFileNameDependsOnSpace() {
+        assertEquals("faces-sface-2021dec.p1.d128.db", faceIndexFileName(space))
+    }
+
+    @Test
     fun wrongKeyCannotOpen() =
         runTest {
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { it.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f))) }
+            SqlFaceIndex
+                .open(
+                    openFaceIndexDriver(file, key),
+                    space,
+                ).use { it.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f))) }
             val otherKey = key.copyOf().also { it[0] = (it[0] + 1).toByte() }
 
             assertFailsWith<FaceIndexUnreadableException> { openFaceIndexDriver(file, otherKey) }
@@ -99,7 +162,7 @@ class SqlFaceIndexJvmTest {
     fun fileIsEncrypted() =
         runTest {
             val embedding = embedding(1f)
-            SqlFaceIndex(openFaceIndexDriver(file, key)).use { index ->
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 index.put(
                     photo("secret-name.jpg", 100),
                     listOf(IndexedFace(PhotoId("secret-name.jpg"), box(1f), embedding)),
@@ -117,19 +180,31 @@ class SqlFaceIndexJvmTest {
         runTest {
             javaClass.classLoader.getResourceAsStream(FaceIndexFixture.RESOURCE)!!.use { Files.copy(it, file) }
 
-            SqlFaceIndex(openFaceIndexDriver(file, FaceIndexFixture.key)).use { FaceIndexFixture.assertContent(it) }
+            SqlFaceIndex.open(openFaceIndexDriver(file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.assertContent(it)
+            }
+        }
+
+    @Test
+    fun keepsV1FixtureButDoesNotSearchIt() =
+        runTest {
+            javaClass.classLoader.getResourceAsStream(FaceIndexFixture.V1_RESOURCE)!!.use { Files.copy(it, file) }
+
+            FaceIndexFixture.assertV1KeptButNotSearched { openFaceIndexDriver(file, FaceIndexFixture.key) }
         }
 
     /**
      * Regenerates the fixture when the schema changes:
-     * `PHOTOFINDER_WRITE_DB_FIXTURE=core/db/fixtures/face-index-v2.db ./gradlew :core:db:jvmTest`, then point
+     * `PHOTOFINDER_WRITE_DB_FIXTURE=core/db/fixtures/face-index-v3.db ./gradlew :core:db:jvmTest`, then point
      * [FaceIndexFixture.RESOURCE] at the new file. Keep the old files: the new version must still read them.
      */
     @Test
     fun writeFixture() =
         runTest {
             val target = System.getenv("PHOTOFINDER_WRITE_DB_FIXTURE") ?: return@runTest
-            SqlFaceIndex(openFaceIndexDriver(file, FaceIndexFixture.key)).use { FaceIndexFixture.write(it) }
+            SqlFaceIndex.open(openFaceIndexDriver(file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.write(it)
+            }
             Files.copy(file, Path.of(target))
         }
 
