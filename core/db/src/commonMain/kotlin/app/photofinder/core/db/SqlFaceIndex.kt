@@ -2,13 +2,17 @@ package app.photofinder.core.db
 
 import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.ml.BoundingBox
+import app.photofinder.core.ml.EmbeddingMatrix
 import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -29,6 +33,10 @@ class SqlFaceIndex private constructor(
 ) : FaceIndex,
     AutoCloseable {
     private val queries = FaceIndexDatabase(driver).faceIndexQueries
+    private val vectorsLock = Mutex()
+
+    @Volatile
+    private var vectors: FaceVectors? = null
 
     companion object {
         /**
@@ -114,6 +122,7 @@ class SqlFaceIndex private constructor(
                 }
             }
         }
+        invalidateVectors()
     }
 
     override suspend fun indexedPhotos(): Map<PhotoId, Long> =
@@ -133,6 +142,31 @@ class SqlFaceIndex private constructor(
                 }.executeAsList()
         }
 
+    /**
+     * Loaded from the file on the first call and kept in memory until the next [put] or [clear], so repeated searches
+     * in a session do not read and decrypt the index again. Dropped by [close].
+     */
+    override suspend fun faceVectors(): FaceVectors =
+        vectorsLock.withLock {
+            vectors ?: withContext(ioContext) { loadVectors() }.also { vectors = it }
+        }
+
+    private fun loadVectors(): FaceVectors {
+        val rows = queries.allEmbeddings().executeAsList()
+        val dimension = space.dimension
+        val values = FloatArray(rows.size * dimension)
+        rows.forEachIndexed { row, face ->
+            check(face.embedding.size == EmbeddingCodec.byteSize(dimension)) {
+                "Corrupt embedding of ${face.photo_id}: ${face.embedding.size} bytes"
+            }
+            EmbeddingCodec.decodeInto(face.embedding, values, row * dimension)
+        }
+        return FaceVectors(rows.map { PhotoId(it.photo_id) }, EmbeddingMatrix.ofNormalizedRows(dimension, values))
+    }
+
+    // Called after every write has committed, so a snapshot loaded concurrently with the write is dropped too.
+    private suspend fun invalidateVectors() = vectorsLock.withLock { vectors = null }
+
     override suspend fun clear() {
         withContext(ioContext) {
             queries.transaction {
@@ -140,9 +174,13 @@ class SqlFaceIndex private constructor(
                 queries.deleteAllPhotos()
             }
         }
+        invalidateVectors()
     }
 
-    override fun close() = driver.close()
+    override fun close() {
+        vectors = null
+        driver.close()
+    }
 }
 
 /** The index file cannot be read: wrong or destroyed folder key, a corrupt file, or a newer format. */
@@ -183,17 +221,28 @@ internal object EmbeddingCodec {
 
     fun decode(bytes: ByteArray): FaceEmbedding {
         require(bytes.isNotEmpty() && bytes.size % BYTES_PER_FLOAT == 0) { "Corrupt embedding: ${bytes.size} bytes" }
-        val values =
-            FloatArray(bytes.size / BYTES_PER_FLOAT) { i ->
-                var bits = 0
-                for (b in 0 until BYTES_PER_FLOAT) {
-                    bits = bits or ((bytes[i * BYTES_PER_FLOAT + b].toInt() and BYTE_MASK) shl (Byte.SIZE_BITS * b))
-                }
-                Float.fromBits(bits)
-            }
+        val values = FloatArray(bytes.size / BYTES_PER_FLOAT)
+        decodeInto(bytes, values, 0)
         // Values are stored normalized; FaceEmbedding.of re-normalizes, which leaves them unchanged up to rounding.
         return FaceEmbedding.of(values)
     }
+
+    /** Writes the stored values of [bytes] into [target] from [offset], as they are (already normalized). */
+    fun decodeInto(
+        bytes: ByteArray,
+        target: FloatArray,
+        offset: Int,
+    ) {
+        for (i in 0 until bytes.size / BYTES_PER_FLOAT) {
+            var bits = 0
+            for (b in 0 until BYTES_PER_FLOAT) {
+                bits = bits or ((bytes[i * BYTES_PER_FLOAT + b].toInt() and BYTE_MASK) shl (Byte.SIZE_BITS * b))
+            }
+            target[offset + i] = Float.fromBits(bits)
+        }
+    }
+
+    fun byteSize(dimension: Int): Int = dimension * BYTES_PER_FLOAT
 }
 
 /** SQLCipher key literal for a raw 256-bit key: `x'<64 hex digits>'`. A raw key skips the passphrase KDF. */

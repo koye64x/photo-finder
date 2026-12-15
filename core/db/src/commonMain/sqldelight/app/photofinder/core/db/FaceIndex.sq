@@ -57,3 +57,6 @@ INSERT INTO embedding_space(id, model, preprocessing, dimension) VALUES (1, ?, ?
 
 photoCount:
 SELECT count(*) FROM photo;
+
+allEmbeddings:
+SELECT photo_id, embedding FROM face ORDER BY rowid;

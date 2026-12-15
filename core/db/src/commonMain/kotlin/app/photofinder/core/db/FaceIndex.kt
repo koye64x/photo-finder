@@ -1,6 +1,7 @@
 package app.photofinder.core.db
 
 import app.photofinder.core.ml.BoundingBox
+import app.photofinder.core.ml.EmbeddingMatrix
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
@@ -27,6 +28,12 @@ interface FaceIndex {
 
     suspend fun allFaces(): List<IndexedFace>
 
+    /**
+     * All faces in compact form for search, in the order of [allFaces]. [SqlFaceIndex] keeps it in memory between
+     * searches; the default builds it from [allFaces].
+     */
+    suspend fun faceVectors(): FaceVectors = FaceVectors.of(allFaces())
+
     suspend fun clear()
 }
 
@@ -51,5 +58,25 @@ class InMemoryFaceIndex : FaceIndex {
     override suspend fun clear() {
         photos.clear()
         faces.clear()
+    }
+}
+
+/**
+ * Faces of the index for search: [photoIds] and [embeddings] share row numbers. Immutable snapshot; biometric data,
+ * kept in memory only.
+ */
+class FaceVectors(
+    val photoIds: List<PhotoId>,
+    val embeddings: EmbeddingMatrix,
+) {
+    init {
+        require(photoIds.size == embeddings.size) { "${photoIds.size} photo ids for ${embeddings.size} embeddings" }
+    }
+
+    override fun toString(): String = "FaceVectors(size=${photoIds.size})"
+
+    companion object {
+        fun of(faces: List<IndexedFace>): FaceVectors =
+            FaceVectors(faces.map { it.photoId }, EmbeddingMatrix.of(faces.map { it.embedding }))
     }
 }

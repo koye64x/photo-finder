@@ -1,13 +1,15 @@
 package app.photofinder.feature.session
 
 import app.photofinder.core.db.FaceIndex
-import app.photofinder.core.ml.FaceCandidate
 import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.ml.FaceMatcher
 import app.photofinder.core.ml.Match
 import app.photofinder.core.ml.MatchResult
 import app.photofinder.core.ml.MatchThresholds
 import app.photofinder.core.storage.PhotoId
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Accumulates embeddings of one viewer over several frames and averages them (pipeline B, step 2).
@@ -34,30 +36,30 @@ class EmbeddingAccumulator(
     fun clear() = frames.clear()
 }
 
-/** Pipeline B, steps 3-4: search photos of one viewer in the event index, one result per photo. */
+/**
+ * Pipeline B, steps 3-4: search photos of one viewer in the event index, one result per photo. Uses the index's
+ * in-memory vectors ([FaceIndex.faceVectors]); the comparison runs on [dispatcher] (CPU-heavy).
+ */
 class FindMyPhotos(
     private val index: FaceIndex,
     private val thresholds: MatchThresholds,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     suspend fun find(query: FaceEmbedding): MatchResult<PhotoId> {
-        val candidates =
-            index.allFaces().withIndex().map { (i, face) -> FaceCandidate(FaceKey(face.photoId, i), face.embedding) }
-        val result = FaceMatcher.searchExpanded(query, candidates, thresholds)
+        val vectors = index.faceVectors()
+        return withContext(dispatcher) {
+            val result = FaceMatcher.searchExpanded(query, vectors.embeddings, thresholds)
 
-        // A photo may contain several faces close to the query; keep the best one per photo.
-        val best =
-            (result.sure + result.maybe)
-                .groupBy { it.key.photoId }
-                .map { (photoId, matches) -> Match(photoId, matches.maxOf { it.similarity }) }
-                .sortedByDescending { it.similarity }
-        return MatchResult(
-            sure = best.filter { it.similarity >= thresholds.sure },
-            maybe = best.filter { it.similarity < thresholds.sure },
-        )
+            // A photo may contain several faces close to the query; keep the best one per photo.
+            val best =
+                (result.sure + result.maybe)
+                    .groupBy { vectors.photoIds[it.key] }
+                    .map { (photoId, matches) -> Match(photoId, matches.maxOf { it.similarity }) }
+                    .sortedByDescending { it.similarity }
+            MatchResult(
+                sure = best.filter { it.similarity >= thresholds.sure },
+                maybe = best.filter { it.similarity < thresholds.sure },
+            )
+        }
     }
-
-    private data class FaceKey(
-        val photoId: PhotoId,
-        val faceIndex: Int,
-    )
 }

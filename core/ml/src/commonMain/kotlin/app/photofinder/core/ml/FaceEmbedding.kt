@@ -7,7 +7,7 @@ import kotlin.math.sqrt
  *
  * Embeddings are biometric data: never log them, never persist them outside the encrypted index.
  */
-class FaceEmbedding private constructor(
+class FaceEmbedding internal constructor(
     private val values: FloatArray,
 ) {
     val dimension: Int get() = values.size

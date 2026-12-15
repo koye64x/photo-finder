@@ -12,6 +12,7 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.readBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -41,6 +42,29 @@ class SqlFaceIndexJvmTest {
                 assertEquals(2, faces.size)
                 assertEquals(BoundingBox(1f, 2f, 11f, 12f), faces[0].box)
                 assertEquals(1f, faces[0].embedding cosine embedding(1f), absoluteTolerance = 1e-6f)
+            }
+        }
+
+    @Test
+    fun faceVectorsMatchStoredFacesAndStayInMemoryUntilWrite() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
+                assertEquals(0, index.faceVectors().photoIds.size)
+                index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f), face("a.jpg", 2f)))
+                index.put(photo("b.jpg", 100), listOf(face("b.jpg", 3f)))
+
+                val vectors = index.faceVectors()
+                assertEquals(index.allFaces().map { it.photoId }, vectors.photoIds)
+                listOf(1f, 2f, 3f).forEachIndexed { row, seed ->
+                    assertContentEquals(embedding(seed).toFloatArray(), vectors.embeddings.row(row).toFloatArray())
+                }
+                assertTrue(vectors === index.faceVectors(), "repeated searches must reuse the loaded vectors")
+
+                index.put(photo("a.jpg", 200), listOf(face("a.jpg", 4f)))
+                assertEquals(listOf("b.jpg", "a.jpg"), index.faceVectors().photoIds.map { it.value })
+
+                index.clear()
+                assertEquals(0, index.faceVectors().embeddings.size)
             }
         }
 

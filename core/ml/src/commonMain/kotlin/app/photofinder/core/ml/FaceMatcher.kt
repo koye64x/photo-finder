@@ -1,5 +1,7 @@
 package app.photofinder.core.ml
 
+import kotlin.math.max
+
 /** Two similarity thresholds: matches above [sure] are shown as "mine", between [maybe] and [sure] as "possibly". */
 data class MatchThresholds(
     val sure: Float,
@@ -31,56 +33,69 @@ data class MatchResult<K>(
     }
 }
 
-/** Brute-force cosine search; fast enough for tens of thousands of faces per event. */
+/**
+ * Brute-force cosine search; fast enough for tens of thousands of faces per event. The [EmbeddingMatrix] overloads
+ * are the implementation (keys are row numbers); the [FaceCandidate] ones wrap them. Keys must be unique.
+ */
 object FaceMatcher {
-    fun <K> search(
+    fun search(
         query: FaceEmbedding,
-        candidates: Iterable<FaceCandidate<K>>,
+        matrix: EmbeddingMatrix,
         thresholds: MatchThresholds,
-    ): MatchResult<K> {
-        val sure = mutableListOf<Match<K>>()
-        val maybe = mutableListOf<Match<K>>()
-        for (candidate in candidates) {
-            val similarity = query cosine candidate.embedding
-            when {
-                similarity >= thresholds.sure -> sure += Match(candidate.key, similarity)
-                similarity >= thresholds.maybe -> maybe += Match(candidate.key, similarity)
-            }
-        }
-        return MatchResult(
-            sure = sure.sortedByDescending { it.similarity },
-            maybe = maybe.sortedByDescending { it.similarity },
-        )
-    }
+    ): MatchResult<Int> = classify(matrix.similarities(query), thresholds)
 
     /**
      * Query expansion: searches again with the centroid of the query and its sure matches, which helps find
-     * photos where the face differs from the selfie (angle, lighting). Each key keeps its best similarity.
+     * photos where the face differs from the selfie (angle, lighting). Each row keeps its best similarity.
      */
+    fun searchExpanded(
+        query: FaceEmbedding,
+        matrix: EmbeddingMatrix,
+        thresholds: MatchThresholds,
+    ): MatchResult<Int> {
+        val first = matrix.similarities(query)
+        val sureRows = first.indices.filter { first[it] >= thresholds.sure }
+        if (sureRows.isEmpty()) return classify(first, thresholds)
+
+        val centroid = FaceEmbedding.average(listOf(query) + sureRows.map(matrix::row))
+        val second = matrix.similarities(centroid)
+        return classify(FloatArray(first.size) { max(first[it], second[it]) }, thresholds)
+    }
+
+    fun <K> search(
+        query: FaceEmbedding,
+        candidates: Collection<FaceCandidate<K>>,
+        thresholds: MatchThresholds,
+    ): MatchResult<K> = search(query, candidates.matrix(), thresholds).keyedBy(candidates)
+
     fun <K> searchExpanded(
         query: FaceEmbedding,
         candidates: Collection<FaceCandidate<K>>,
         thresholds: MatchThresholds,
-    ): MatchResult<K> {
-        val first = search(query, candidates, thresholds)
-        if (first.sure.isEmpty()) return first
+    ): MatchResult<K> = searchExpanded(query, candidates.matrix(), thresholds).keyedBy(candidates)
 
-        val sureKeys = first.sure.map { it.key }.toSet()
-        val centroid =
-            FaceEmbedding.average(
-                listOf(query) + candidates.filter { it.key in sureKeys }.map { it.embedding },
-            )
-        val second = search(centroid, candidates, thresholds)
-
-        val best = HashMap<K, Match<K>>()
-        for (match in first.sure + first.maybe + second.sure + second.maybe) {
-            val current = best[match.key]
-            if (current == null || match.similarity > current.similarity) best[match.key] = match
-        }
-        val all = best.values.sortedByDescending { it.similarity }
+    private fun classify(
+        similarities: FloatArray,
+        thresholds: MatchThresholds,
+    ): MatchResult<Int> {
+        val matches =
+            similarities.indices
+                .filter { similarities[it] >= thresholds.maybe }
+                .map { Match(it, similarities[it]) }
+                .sortedByDescending { it.similarity }
         return MatchResult(
-            sure = all.filter { it.similarity >= thresholds.sure },
-            maybe = all.filter { it.similarity < thresholds.sure },
+            sure = matches.filter { it.similarity >= thresholds.sure },
+            maybe = matches.filter { it.similarity < thresholds.sure },
+        )
+    }
+
+    private fun <K> Collection<FaceCandidate<K>>.matrix() = EmbeddingMatrix.of(map { it.embedding })
+
+    private fun <K> MatchResult<Int>.keyedBy(candidates: Collection<FaceCandidate<K>>): MatchResult<K> {
+        val keys = candidates.map { it.key }
+        return MatchResult(
+            sure.map { Match(keys[it.key], it.similarity) },
+            maybe.map { Match(keys[it.key], it.similarity) },
         )
     }
 }
