@@ -83,6 +83,14 @@ class SafTestVolume private constructor(
         shell("rm -rf /storage/$uuid/$name")
     }
 
+    /** Deletes [file] in the folder [name] behind the app's back, as a file manager would. */
+    fun deleteFile(
+        name: String,
+        file: String,
+    ) {
+        shell("rm /storage/$uuid/$name/$file")
+    }
+
     fun writeFile(
         tree: Uri,
         name: String,

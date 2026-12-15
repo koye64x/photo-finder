@@ -26,6 +26,8 @@ import kotlin.test.assertTrue
 
 /** Runs against a real folder on a removable volume, picked through the system picker (see [SafTestVolume]). */
 @RunWith(AndroidJUnit4::class)
+// One class on purpose: every test class picks its own folder through the system picker, which is slow.
+@Suppress("TooManyFunctions")
 class SafPhotoFolderTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var storage: SafPhotoFolder
@@ -87,6 +89,42 @@ class SafPhotoFolderTest {
 
             assertContentEquals(bytes, storage.readPhoto(PhotoId("a.jpg")))
             assertFailsWith<PhotoNotFoundException> { storage.readPhoto(PhotoId("missing.jpg")) }
+        }
+
+    @Test
+    fun readsListedPhotosWithoutListingAgain() =
+        runTest {
+            val names = (1..5).map { "IMG_000$it.jpg" }
+            names.forEach { volume!!.writeFile(tree, it, "image/jpeg", it.encodeToByteArray()) }
+            storage.listPhotos()
+            val listings = storage.childQueries.get()
+
+            for (name in names) assertContentEquals(name.encodeToByteArray(), storage.readPhoto(PhotoId(name)))
+
+            assertEquals(listings, storage.childQueries.get(), "reading listed photos must not list the folder")
+        }
+
+    @Test
+    fun fallsBackToListingForChangedFolder() =
+        runTest {
+            volume!!.writeFile(tree, "a.jpg", "image/jpeg", ByteArray(10))
+            storage.listPhotos()
+            volume!!.deleteFile(FOLDER, "a.jpg")
+            volume!!.writeFile(tree, "b.jpg", "image/jpeg", ByteArray(20))
+
+            assertFailsWith<PhotoNotFoundException> { storage.readPhoto(PhotoId("a.jpg")) }
+            assertEquals(20, storage.readPhoto(PhotoId("b.jpg")).size, "a photo added after the listing is read")
+        }
+
+    @Test
+    fun reportsEjectedStorageForListedPhoto() =
+        runTest {
+            volume!!.writeFile(tree, "a.jpg", "image/jpeg", ByteArray(10))
+            storage.listPhotos()
+
+            volume!!.unmount()
+
+            assertFailsWith<StorageUnavailableException> { storage.readPhoto(PhotoId("a.jpg")) }
         }
 
     @Test

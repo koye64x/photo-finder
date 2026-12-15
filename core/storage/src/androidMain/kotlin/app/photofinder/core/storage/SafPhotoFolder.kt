@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -46,6 +47,13 @@ class SafPhotoFolder(
     // ExternalStorageProvider document ids are "<volume uuid>:<path>"; "primary" is the device's own storage.
     private val volumeUuid: String = rootId.substringBefore(':', missingDelimiterValue = "")
     private val folderPath: String = rootId.substringAfter(':', missingDelimiterValue = "")
+
+    // File name -> provider document id from the last listing. Ids are opaque: never built from the name.
+    @Volatile
+    private var documentIds: Map<String, String> = emptyMap()
+
+    /** Number of folder listings made, for tests: listing is the expensive provider query. */
+    internal val childQueries = AtomicInteger()
 
     init {
         if (treeUri.authority != EXTERNAL_STORAGE_AUTHORITY || volumeUuid.isEmpty() || volumeUuid == PRIMARY_VOLUME) {
@@ -98,16 +106,19 @@ class SafPhotoFolder(
                 .sortedBy { it.id.value }
         }
 
+    /**
+     * Opens the document id remembered from the last listing, so reading a batch of listed photos makes no listing
+     * queries. A full listing is the fallback for a photo not listed yet or gone since the listing.
+     */
     override suspend fun readPhoto(id: PhotoId): ByteArray =
         withContext(ioContext) {
             if (isServiceFileName(id.value)) throw PhotoNotFoundException(id)
-            val document = children().firstOrNull { it.name == id.value } ?: throw PhotoNotFoundException(id)
-            try {
-                resolver.openInputStream(documentUri(document.id))?.use { it.readBytes() }
-                    ?: throw StorageUnavailableException("Cannot open ${id.value}")
-            } catch (e: FileNotFoundException) {
-                throw if (rootExists()) PhotoNotFoundException(id) else unavailable(e)
+            documentIds[id.value]?.let { cached ->
+                resolver.readOrNull(documentUri(cached))?.let { return@withContext it }
             }
+            val document = children().firstOrNull { it.name == id.value } ?: throw PhotoNotFoundException(id)
+            resolver.readOrNull(documentUri(document.id))
+                ?: throw if (rootExists()) PhotoNotFoundException(id) else unavailable(null)
         }
 
     /** Creates [dataDir] if needed. Throws like [dataDir], or [StorageUnavailableException] if creation fails. */
@@ -152,9 +163,11 @@ class SafPhotoFolder(
             } == true
         }.getOrDefault(false)
 
+    /** Lists the folder and remembers each file's document id for [readPhoto]. */
     private fun children(): List<Child> {
-        val cursor = queryChildren() ?: throw StorageUnavailableException("Photo folder is not available")
-        return cursor.use { it.toChildren() }
+        childQueries.incrementAndGet()
+        val cursor = queryChildren() ?: throw unavailable(null)
+        return cursor.use { it.toChildren() }.also { list -> documentIds = list.associate { it.name to it.id } }
     }
 
     private fun queryChildren(): Cursor? {
@@ -172,7 +185,7 @@ class SafPhotoFolder(
 
     private fun documentUri(id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
 
-    private fun unavailable(cause: Throwable) = StorageUnavailableException("Photo folder is not available", cause)
+    private fun unavailable(cause: Throwable?) = StorageUnavailableException("Photo folder is not available", cause)
 
     private companion object {
         const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
@@ -195,6 +208,22 @@ class SafPhotoFolder(
 class UnsupportedFolderException(
     message: String,
 ) : Exception(message)
+
+/**
+ * Bytes of the document, or null if it cannot be opened. ExternalStorageProvider reports a deleted file and a missing
+ * volume alike (`FileNotFoundException`, or `IllegalArgumentException` from its tree check), so the caller tells
+ * them apart by listing the folder.
+ */
+private fun ContentResolver.readOrNull(uri: Uri): ByteArray? =
+    try {
+        openInputStream(uri)?.use { it.readBytes() }
+    } catch (_: FileNotFoundException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
 
 private class Child(
     val id: String,
