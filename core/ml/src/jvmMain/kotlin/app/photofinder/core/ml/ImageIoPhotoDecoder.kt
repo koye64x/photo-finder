@@ -3,6 +3,8 @@ package app.photofinder.core.ml
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import javax.imageio.ImageIO
+import javax.imageio.stream.ImageInputStream
+import javax.imageio.stream.MemoryCacheImageInputStream
 import kotlin.math.max
 
 private const val BYTE_MASK = 0xFF
@@ -12,15 +14,16 @@ private const val GREEN_SHIFT = 8
 /**
  * [PhotoDecoder] on javax.imageio (JPEG, PNG). Uses integer subsampling while decoding, so the result is at most
  * about twice [maxSide]; EXIF orientation is not applied here. HEIC is not supported on the JVM.
+ *
+ * Photo bytes stay in memory: ImageIO's default disk cache would copy them to the system temp folder, outside the
+ * photo folder's storage.
  */
 class ImageIoPhotoDecoder : PhotoDecoder {
     override suspend fun decode(
         bytes: ByteArray,
         maxSide: Int,
     ): RgbImage {
-        val input =
-            ImageIO.createImageInputStream(ByteArrayInputStream(bytes)) ?: throw IOException("No image input stream")
-        input.use { stream ->
+        imageInputStream(bytes).use { stream ->
             val reader =
                 ImageIO.getImageReaders(stream).asSequence().firstOrNull()
                     ?: throw IOException("Unsupported image format")
@@ -43,3 +46,7 @@ class ImageIoPhotoDecoder : PhotoDecoder {
         }
     }
 }
+
+/** Input stream over [bytes] that never caches to disk, unlike `ImageIO.createImageInputStream`. */
+internal fun imageInputStream(bytes: ByteArray): ImageInputStream =
+    MemoryCacheImageInputStream(ByteArrayInputStream(bytes))

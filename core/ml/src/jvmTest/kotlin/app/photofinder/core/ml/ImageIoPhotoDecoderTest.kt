@@ -4,7 +4,10 @@ import kotlinx.coroutines.test.runTest
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import javax.imageio.ImageIO
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -40,6 +43,25 @@ class ImageIoPhotoDecoderTest {
             assertEquals(750, image.height)
             assertTrue(image.pixel(100, 100).all { it in 120..136 })
         }
+
+    @Test
+    fun keepsPhotoBytesOffDisk() {
+        val cacheDir = Files.createTempDirectory("imageio-cache")
+        val previousDir = ImageIO.getCacheDirectory()
+        val previousUseCache = ImageIO.getUseCache()
+        try {
+            ImageIO.setUseCache(true)
+            ImageIO.setCacheDirectory(cacheDir.toFile())
+            imageInputStream(encode(64, 64, 0x405060, "jpg")).use { stream ->
+                stream.read(ByteArray(4096))
+                assertEquals(emptyList(), cacheDir.listDirectoryEntries())
+            }
+        } finally {
+            ImageIO.setCacheDirectory(previousDir)
+            ImageIO.setUseCache(previousUseCache)
+            cacheDir.deleteIfExists()
+        }
+    }
 
     @Test
     fun rejectsUnknownFormat() =
