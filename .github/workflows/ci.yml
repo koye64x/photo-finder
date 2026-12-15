@@ -35,14 +35,8 @@ jobs:
           repository: koye64x/photo-finder-testdata
           path: testdata
           ssh-key: ${{ secrets.TESTDATA_DEPLOY_KEY }}
-      - name: List reference set LFS objects
-        if: env.HAS_TESTDATA == 'true'
-        run: git -C testdata lfs ls-files --long | cut -d ' ' -f1 | sort > .lfs-testdata-id
-      - uses: actions/cache@v5
-        if: env.HAS_TESTDATA == 'true'
-        with:
-          path: testdata/.git/lfs
-          key: lfs-testdata-${{ hashFiles('.lfs-testdata-id') }}
+      # The reference set holds real people's photos: never cache it. Caches of a public
+      # repository can be restored by workflows from fork pull requests.
       - name: Fetch reference set LFS objects
         if: env.HAS_TESTDATA == 'true'
         run: git -C testdata lfs pull
