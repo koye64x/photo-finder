@@ -50,6 +50,9 @@ jobs:
         run: bash scripts/check-forbidden.sh
       # ANDROID_HOME is preset on GitHub-hosted runners, so Android targets are enabled here.
       - name: Build, test, lint
+        env:
+          # With the reference set checked out, AccuracyTest must run its gate instead of skipping.
+          PHOTOFINDER_REQUIRE_TESTDATA: ${{ env.HAS_TESTDATA }}
         run: ./gradlew build --continue
       - name: Forbidden permissions in merged Android manifests
         run: bash scripts/check-forbidden.sh --merged

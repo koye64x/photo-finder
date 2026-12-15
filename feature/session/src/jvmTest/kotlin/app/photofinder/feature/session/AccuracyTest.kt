@@ -19,14 +19,16 @@ import java.util.Locale
 import java.util.Properties
 import kotlin.math.roundToInt
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
 /**
  * Accuracy test on the reference set in testdata/ (see docs/testdata.md): the acceptance criterion for any
  * ML change (AGENTS.md). Runs pipelines A and B end to end with the real models for every embedding candidate,
- * writes a threshold sweep to build/reports/accuracy/, and enforces testdata/accuracy.properties once it exists.
- * Skipped while the reference set has not been collected.
+ * writes a threshold sweep to build/reports/accuracy/, and enforces testdata/accuracy.properties once it exists:
+ * then the model it names must be present and evaluated, otherwise the test fails. Skipped when testdata/ is not
+ * cloned, unless [REQUIRE_TESTDATA_ENV] is set.
  */
 class AccuracyTest {
     private val root = File(System.getProperty("user.dir")).resolve("../..").canonicalFile
@@ -44,17 +46,47 @@ class AccuracyTest {
         runBlocking {
             val labels = testdata.resolve("labels.csv")
             val labeled = labels.isFile && labels.readLines().drop(1).any { it.isNotBlank() }
-            assumeTrue("testdata/ has no labeled photos: clone the reference set (docs/testdata.md)", labeled)
+            val missing = "testdata/ has no labeled photos: clone the reference set (docs/testdata.md)"
+            // A build that has access to the reference set (trusted CI) must not skip the gate silently.
+            if (System.getenv(REQUIRE_TESTDATA_ENV).toBoolean()) {
+                assertTrue(labeled, missing)
+            } else {
+                assumeTrue(missing, labeled)
+            }
             val set = ReferenceSet.load(testdata)
             val gate = AccuracyGate.load(testdata.resolve("accuracy.properties"))
+            val available = candidates.filter { models.resolve(it.first).length() > LFS_POINTER_MAX_SIZE }
+            gate?.let { checkGateModelAvailable(it, available) }
             val reportDir = File("build/reports/accuracy").apply { mkdirs() }
 
-            for ((file, spec) in candidates.filter { models.resolve(it.first).length() > LFS_POINTER_MAX_SIZE }) {
+            var gated = 0
+            for ((file, spec) in available) {
                 val evaluation = evaluate(set, models.resolve(file), spec)
                 reportDir.resolve("${spec.name}.md").writeText(evaluation.report())
-                if (gate?.model == spec.name) gate.check(evaluation)
+                if (gate?.model == spec.name) {
+                    gate.check(evaluation)
+                    gated++
+                }
             }
+            if (gate != null) assertEquals(1, gated, "Gate model ${gate.model} must be evaluated exactly once")
         }
+
+    /** The model named in accuracy.properties is a known candidate, and its file is present (not an LFS pointer). */
+    private fun checkGateModelAvailable(
+        gate: AccuracyGate,
+        available: List<Pair<String, EmbedderSpec>>,
+    ) {
+        val required = candidates.filter { it.second.name == gate.model }
+        assertEquals(
+            1,
+            required.size,
+            "accuracy.properties names unknown model '${gate.model}', known: ${candidates.map { it.second.name }}",
+        )
+        assertTrue(
+            required.single() in available,
+            "Gate model file models/${required.single().first} is missing or an LFS pointer: run git lfs pull",
+        )
+    }
 
     private suspend fun evaluate(
         set: ReferenceSet,
@@ -99,6 +131,9 @@ class AccuracyTest {
 
     private companion object {
         const val LFS_POINTER_MAX_SIZE = 1024L
+
+        /** Set to `true` where the reference set must be present (CI with access to it): skipping is then a failure. */
+        const val REQUIRE_TESTDATA_ENV = "PHOTOFINDER_REQUIRE_TESTDATA"
     }
 }
 
