@@ -63,6 +63,23 @@ class SafPhotoFolderTest {
         }
 
     @Test
+    fun skipsServiceFiles() =
+        runTest {
+            volume!!.writeFile(tree, "IMG_0001.JPG", "image/jpeg", ByteArray(10))
+            volume!!.writeFile(tree, "._IMG_0001.JPG", "image/jpeg", ByteArray(4))
+            volume!!.writeFile(tree, ".trashed-1700000000-IMG_0002.jpg", "image/jpeg", ByteArray(4))
+
+            assertEquals(listOf("IMG_0001.JPG"), storage.listPhotos().map { it.id.value })
+            assertFailsWith<PhotoNotFoundException> { storage.readPhoto(PhotoId("._IMG_0001.JPG")) }
+        }
+
+    @Test
+    fun dataDirIsNamedByPathHash() {
+        assertEquals(folderDataDirName(FOLDER), storage.dataDir.name)
+        assertEquals("folders", storage.dataDir.parentFile?.name)
+    }
+
+    @Test
     fun readsPhotoBytes() =
         runTest {
             val bytes = ByteArray(1000) { it.toByte() }

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -22,7 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
-import java.net.URLEncoder
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -31,7 +31,8 @@ import kotlin.coroutines.CoroutineContext
  *
  * App data (the encrypted face index, print lists) lives in [dataDir], the app's own folder on the same card
  * (`Android/data/<package>/files/folders/...`): SQLite cannot open files through SAF, and nothing may be written to
- * internal storage. Throws [UnsupportedFolderException] if the folder is not on removable storage.
+ * internal storage. Throws [UnsupportedFolderException] if the folder is not on removable storage. USB drives are
+ * not supported: Android gives apps no folder of their own on them (see [dataDir]).
  */
 class SafPhotoFolder(
     context: Context,
@@ -48,14 +49,14 @@ class SafPhotoFolder(
 
     init {
         if (treeUri.authority != EXTERNAL_STORAGE_AUTHORITY || volumeUuid.isEmpty() || volumeUuid == PRIMARY_VOLUME) {
-            throw UnsupportedFolderException("Photo folder must be on a memory card or USB drive")
+            throw UnsupportedFolderException("Photo folder must be on a memory card")
         }
     }
 
     /**
      * App data of this photo folder, on the same card. A real path, so SQLite can keep its journal next to the index.
-     * Its location depends only on the photo folder, so reopening it finds the data again.
-     * Throws [StorageUnavailableException] while the card is not mounted.
+     * Its name depends only on the folder path ([folderDataDirName]), so reopening the folder finds the data again.
+     * Throws [StorageUnavailableException] while the card is not mounted, [UnsupportedFolderException] on a USB drive.
      */
     val dataDir: File
         get() = resolveDataDir()
@@ -92,13 +93,14 @@ class SafPhotoFolder(
     override suspend fun listPhotos(): List<PhotoRef> =
         withContext(ioContext) {
             children()
-                .filter { it.mimeType in PHOTO_MIME_TYPES }
+                .filter { it.mimeType in PHOTO_MIME_TYPES && !isServiceFileName(it.name) }
                 .map { PhotoRef(PhotoId(it.name), it.lastModified, it.size) }
                 .sortedBy { it.id.value }
         }
 
     override suspend fun readPhoto(id: PhotoId): ByteArray =
         withContext(ioContext) {
+            if (isServiceFileName(id.value)) throw PhotoNotFoundException(id)
             val document = children().firstOrNull { it.name == id.value } ?: throw PhotoNotFoundException(id)
             try {
                 resolver.openInputStream(documentUri(document.id))?.use { it.readBytes() }
@@ -108,7 +110,7 @@ class SafPhotoFolder(
             }
         }
 
-    /** Creates [dataDir] if needed. Throws [StorageUnavailableException] if the card is gone. */
+    /** Creates [dataDir] if needed. Throws like [dataDir], or [StorageUnavailableException] if creation fails. */
     suspend fun ensureDataDir(): File =
         withContext(ioContext) {
             if (!dataDir.isDirectory && !dataDir.mkdirs()) throw StorageUnavailableException("Cannot create $dataDir")
@@ -129,8 +131,18 @@ class SafPhotoFolder(
         val filesDir =
             appContext.getExternalFilesDirs(null).filterNotNull().firstOrNull { dir ->
                 storageManager.getStorageVolume(dir)?.let { it.isRemovable && it.uuid == volumeUuid } == true
-            } ?: throw StorageUnavailableException("Storage $volumeUuid is not mounted")
-        return File(filesDir, "folders/${URLEncoder.encode(folderPath.ifEmpty { "/" }, Charsets.UTF_8.name())}")
+            }
+        if (filesDir == null) {
+            // getExternalFilesDirs leaves out transient volumes (USB drives): there is no app folder for the index.
+            val mounted =
+                storageManager.storageVolumes.any { it.uuid == volumeUuid && it.state == Environment.MEDIA_MOUNTED }
+            throw if (mounted) {
+                UnsupportedFolderException("USB drives are not supported: pick a folder on a memory card")
+            } else {
+                StorageUnavailableException("Storage $volumeUuid is not mounted")
+            }
+        }
+        return File(filesDir, "folders/${folderDataDirName(folderPath)}")
     }
 
     private fun rootExists(): Boolean =
@@ -179,7 +191,7 @@ class SafPhotoFolder(
     }
 }
 
-/** The picked folder cannot be used: it is not on a memory card or USB drive. */
+/** The picked folder cannot be used: it is not on a memory card (device storage, a USB drive, another provider). */
 class UnsupportedFolderException(
     message: String,
 ) : Exception(message)
