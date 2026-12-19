@@ -5,8 +5,18 @@
     <!--
       Permissions are intentionally minimal (see AGENTS.md, rule 4).
       No READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE: photos are accessed via SAF only.
-      CAMERA and the local-network permissions for QR sharing are added with their features.
+      The local-network permissions for QR sharing are added with that feature.
     -->
+
+    <!-- Front camera for the guest session (CameraXFrameSource); frames stay in memory. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera.front"
+        android:required="true" />
+    <!-- CAMERA implies a rear camera; only the front one is used. -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <!--
       Face data must never leave the device through backups (AGENTS.md, rule 3):

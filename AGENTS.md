@@ -14,7 +14,7 @@
 
 ## Статус
 
-Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с адаптерами ONNX Runtime (JVM и Android) и декодерами фото (ImageIO на JVM, `BitmapFactory` на Android). Тест точности написан, но эталонного набора ещё нет. Есть ключи папок (Android Keystore), зашифрованный индекс лиц на SQLDelight + SQLCipher (Android и JVM, iOS-драйвера пока нет) и SAF-адаптер папки с фото (`SafPhotoFolder`). Остальные платформенные адаптеры (CameraX, печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
+Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с адаптерами ONNX Runtime (JVM и Android) и декодерами фото (ImageIO на JVM, `BitmapFactory` на Android). Тест точности написан, но эталонного набора ещё нет. Есть ключи папок (Android Keystore), зашифрованный индекс лиц на SQLDelight + SQLCipher (Android и JVM, iOS-драйвера пока нет) и SAF-адаптер папки с фото (`SafPhotoFolder`), открытие папки (`:feature:folder`), индексация в переднем плане и CameraX-адаптер фронтальной камеры (`CameraXFrameSource`). Остальные платформенные адаптеры (печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
 
 ## Жёсткие правила
 
@@ -35,7 +35,8 @@
                    androidMain: OrtInferenceSession, BitmapFactoryPhotoDecoder; fixtures/ — эталон совпадения JVM и Android
 :core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; androidMain: SafPhotoFolder (фото
                    через SAF, dataDir на той же карте, сигнал извлечения), FolderGrants (доступ между запусками)
-:core:camera       FrameSource, CameraFrame, ListFrameSource (fake)
+:core:camera       FrameSource, CameraFrame, uprightRgbFrame (RGBA → RGB с поворотом), ListFrameSource (fake);
+                   androidMain: CameraXFrameSource (ImageAnalysis, фронтальная камера)
 :core:db           FaceIndex, IndexedFace, FaceVectors (снимок для поиска), InMemoryFaceIndex, SqlFaceIndex (SQLDelight, схема FaceIndex.sq;
                    один файл на EmbeddingSpace — модель, предобработка, размерность — записанный в самом файле);
                    openFaceIndexDriver: SQLCipher 4 с сырым ключом папки (androidMain: sqlcipher-android,

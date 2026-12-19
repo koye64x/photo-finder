@@ -15,6 +15,8 @@ androidx-test-uiautomator = "2.4.1"
 sqldelight = "2.4.1"
 sqlcipher-android = "4.21.0"
 sqlite-jdbc-crypt = "3.53.4.0"
+camerax = "1.7.0"
+lifecycle = "2.9.4"
 
 android-compileSdk = "37"
 android-minSdk = "29"
@@ -45,6 +47,11 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 compose-ui-tooling-preview = { module = "org.jetbrains.compose.components:components-ui-tooling-preview", version.ref = "compose-multiplatform" }
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+# CameraX: front camera frames for the session. No Play Services, ML Kit or network (AGENTS.md, rules 1 and 5).
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+# Same version the app gets through activity-compose; for a test LifecycleOwner.
+androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version.ref = "lifecycle" }
 
 # Plugin artifacts for build-logic convention plugins
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
