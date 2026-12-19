@@ -46,6 +46,8 @@
 :feature:session   EmbeddingAccumulator, FindMyPhotos — конвейер B
 :feature:print     PrintSelection — выбор и лимит печати
 :feature:share     ShareServer — интерфейс Ktor-сервера для QR
+:feature:folder    FolderController — открытие папки: ключ, индекс, закрытие по извлечению; FolderStorage;
+                   androidMain: SafFolderStorage (ключ и индекс в dataDir на карте), SafFolders (последняя папка, выбор)
 :composeApp        общий Compose UI (App), iOS-фреймворк ComposeApp
 :androidApp        Android-приложение (MainActivity); подключается только при наличии Android SDK
 :desktopApp        JVM-оболочка для запуска UI на Windows без эмулятора

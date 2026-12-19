@@ -14,6 +14,16 @@ fun isServiceFileName(name: String): Boolean = name.isEmpty() || name.startsWith
  */
 fun folderDataDirName(folderPath: String): String = Sha256.digest(folderPath.encodeToByteArray()).toHex()
 
+/**
+ * Name of the key of the photo folder at [folderPath] on the volume [volumeId]: lowercase hex SHA-256, 64 characters.
+ * Unlike [folderDataDirName] it includes the volume: keys live on the device, not on the card, and cards with the
+ * same folder path (`DCIM/100CANON`) must not share a key.
+ */
+fun folderKeyName(
+    volumeId: String,
+    folderPath: String,
+): String = Sha256.digest("$volumeId:$folderPath".encodeToByteArray()).toHex()
+
 private fun ByteArray.toHex(): String =
     joinToString(separator = "") { byte -> (byte.toInt() and BYTE_MASK).toString(HEX_RADIX).padStart(2, '0') }
 

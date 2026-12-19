@@ -52,6 +52,12 @@ class SafPhotoFolder(
     @Volatile
     private var documentIds: Map<String, String> = emptyMap()
 
+    /**
+     * Name of this folder's key ([folderKeyName]): the same folder path on two cards gets two keys. Known without
+     * touching the card, so it is there while the card is out.
+     */
+    val keyName: String = folderKeyName(volumeUuid, folderPath)
+
     /** Number of folder listings made, for tests: listing is the expensive provider query. */
     internal val childQueries = AtomicInteger()
 
@@ -203,11 +209,6 @@ class SafPhotoFolder(
             )
     }
 }
-
-/** The picked folder cannot be used: it is not on a memory card (device storage, a USB drive, another provider). */
-class UnsupportedFolderException(
-    message: String,
-) : Exception(message)
 
 /**
  * Bytes of the document, or null if it cannot be opened. ExternalStorageProvider reports a deleted file and a missing

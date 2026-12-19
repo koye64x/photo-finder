@@ -36,6 +36,16 @@ class FolderLayoutTest {
     }
 
     @Test
+    fun keyNameDependsOnTheVolume() {
+        val name = folderKeyName("1234-ABCD", "DCIM/100CANON")
+
+        assertEquals(64, name.length)
+        assertEquals(name, folderKeyName("1234-ABCD", "DCIM/100CANON"))
+        assertNotEquals(name, folderKeyName("5678-EF01", "DCIM/100CANON"))
+        assertNotEquals(name, folderDataDirName("DCIM/100CANON"))
+    }
+
+    @Test
     fun serviceFilesAreNotPhotos() {
         listOf("._IMG_0001.JPG", ".trashed-1700000000-IMG_1.jpg", ".pending-1700000000-IMG_2.jpg", ".hidden.jpg", "")
             .forEach { assertTrue(isServiceFileName(it), it) }

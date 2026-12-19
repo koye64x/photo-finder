@@ -48,3 +48,11 @@ class StorageUnavailableException(
 class PhotoNotFoundException(
     val id: PhotoId,
 ) : Exception("Photo not found: ${id.value}")
+
+/**
+ * The picked folder cannot be used: it is not on a memory card (device storage, a USB drive, another provider).
+ * Waiting does not help: another folder has to be picked.
+ */
+class UnsupportedFolderException(
+    message: String,
+) : Exception(message)
