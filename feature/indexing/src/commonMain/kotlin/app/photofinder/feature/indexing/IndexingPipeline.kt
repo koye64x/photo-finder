@@ -45,20 +45,20 @@ class IndexingPipeline(
     val failedPhotos: List<FailedPhoto>
         get() = failed.values.toList()
 
-    /** Indexes up to [batchSize] pending photos. Returns the number of photos processed, failed ones included. */
-    suspend fun runBatch(batchSize: Int): Int {
+    /** Indexes up to [batchSize] pending photos. */
+    suspend fun runBatch(batchSize: Int): IndexingBatch {
         require(batchSize > 0) { "batchSize must be positive" }
         val photos = storage.listPhotos()
         val pending =
             selectPhotosToIndex(photos, index.indexedPhotos())
                 .filter { failed[it.id]?.photo != it }
-                .take(batchSize)
-        for (photo in pending) {
+        val batch = pending.take(batchSize)
+        for (photo in batch) {
             index(photo)
         }
         val listed = photos.mapTo(HashSet()) { it.id }
         failed.keys.retainAll(listed)
-        return pending.size
+        return IndexingBatch(processed = batch.size, remaining = pending.size - batch.size)
     }
 
     private suspend fun index(photo: PhotoRef) {
@@ -80,6 +80,15 @@ class IndexingPipeline(
         failed.remove(photo.id)
     }
 }
+
+/**
+ * Result of [IndexingPipeline.runBatch]: [processed] photos, failed ones included, and photos still [remaining]
+ * as of the listing at the start of the batch.
+ */
+data class IndexingBatch(
+    val processed: Int,
+    val remaining: Int,
+)
 
 /** A version of a photo that could not be indexed, and why. The organizer can be shown which files to check. */
 data class FailedPhoto(

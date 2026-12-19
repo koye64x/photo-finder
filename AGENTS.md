@@ -42,7 +42,8 @@
                    jvmMain: io.github.willena:sqlite-jdbc); fixtures/ — файлы индекса для кроссплатформенного теста
 :core:keys         FolderKeyStore, WrappedFolderKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
                    jvmMain: SoftwareKeyWrapper (ключи в памяти)
-:feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime
+:feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime; IndexingRunner — индексация в
+                   переднем плане с прогрессом; FaceAnalyzer.asPhotoFaceExtractor
 :feature:session   EmbeddingAccumulator, FindMyPhotos — конвейер B
 :feature:print     PrintSelection — выбор и лимит печати
 :feature:share     ShareServer — интерфейс Ktor-сервера для QR

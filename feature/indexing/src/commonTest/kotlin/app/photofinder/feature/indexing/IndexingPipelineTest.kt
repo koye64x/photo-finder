@@ -46,9 +46,9 @@ class IndexingPipelineTest {
             val index = InMemoryFaceIndex()
             val pipeline = IndexingPipeline(storage, index, oneFace)
 
-            assertEquals(2, pipeline.runBatch(2))
-            assertEquals(1, pipeline.runBatch(2))
-            assertEquals(0, pipeline.runBatch(2))
+            assertEquals(IndexingBatch(processed = 2, remaining = 1), pipeline.runBatch(2))
+            assertEquals(IndexingBatch(processed = 1, remaining = 0), pipeline.runBatch(2))
+            assertEquals(IndexingBatch(processed = 0, remaining = 0), pipeline.runBatch(2))
             assertEquals(3, index.allFaces().size)
         }
 
@@ -62,7 +62,7 @@ class IndexingPipelineTest {
 
             storage.photos = listOf(photo("a.jpg", modified = 2))
 
-            assertEquals(1, pipeline.runBatch(10))
+            assertEquals(1, pipeline.runBatch(10).processed)
             assertEquals(1, index.allFaces().size)
         }
 
@@ -83,7 +83,7 @@ class IndexingPipelineTest {
                     .single()
                     .cause.message,
             )
-            assertEquals(0, pipeline.runBatch(1))
+            assertEquals(0, pipeline.runBatch(1).processed)
         }
 
     @Test
@@ -103,7 +103,7 @@ class IndexingPipelineTest {
             broken = false
             storage.photos = listOf(photo("a.jpg", modified = 2))
 
-            assertEquals(1, pipeline.runBatch(10))
+            assertEquals(1, pipeline.runBatch(10).processed)
             assertEquals(setOf(PhotoId("a.jpg")), index.indexedPhotos().keys)
             assertTrue(pipeline.failedPhotos.isEmpty())
         }
