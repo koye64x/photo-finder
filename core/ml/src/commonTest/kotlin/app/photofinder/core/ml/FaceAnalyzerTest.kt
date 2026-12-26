@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class FaceAnalyzerTest {
@@ -108,6 +109,49 @@ class FaceAnalyzerTest {
             near(0.5f, box.top)
             near(0.5f, box.right)
             near(0.8f, box.bottom)
+        }
+
+    @Test
+    fun largestFaceIsTheOnlyOneEmbedded() =
+        runTest {
+            val close = DetectedFace(BoundingBox(0f, 0f, 100f, 120f), ARCFACE_TEMPLATE, 0.8f)
+            val far = DetectedFace(BoundingBox(120f, 0f, 170f, 60f), ARCFACE_TEMPLATE, 0.9f)
+            var detected = listOf(far, close)
+            var embedded = 0
+            val detector =
+                object : FaceDetector {
+                    override suspend fun detect(image: RgbImage) = detected
+                }
+            val embedder =
+                object : FaceEmbedder {
+                    override suspend fun embed(alignedFace: RgbImage): FaceEmbedding {
+                        embedded++
+                        return FaceEmbedding.of(floatArrayOf(1f, 0f))
+                    }
+                }
+            val decoder =
+                object : PhotoDecoder {
+                    override suspend fun decode(
+                        bytes: ByteArray,
+                        maxSide: Int,
+                    ) = error("Camera frames are not decoded")
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val analyzer = FaceAnalyzer(decoder, detector, embedder, AnalyzerConfig(), dispatcher)
+            val image = solidImage(200, 200, 50, 50, 50)
+
+            val found = assertIs<LargestFace.Found>(analyzer.analyzeLargest(image, minFaceSize = 90f))
+            near(0.5f, found.face.box.right)
+            assertEquals(1, embedded)
+
+            assertEquals(LargestFace.TooSmall, analyzer.analyzeLargest(image, minFaceSize = 110f))
+            detected = emptyList()
+            assertEquals(LargestFace.None, analyzer.analyzeLargest(image))
+
+            detected = listOf(close)
+            val strict = FaceAnalyzer(decoder, detector, embedder, AnalyzerConfig(minSharpness = 1f), dispatcher)
+            assertEquals(LargestFace.Blurred, strict.analyzeLargest(image))
+            assertEquals(1, embedded)
         }
 
     @Test

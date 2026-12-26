@@ -24,11 +24,18 @@ class EmbeddingAccumulator(
         require(requiredFrames > 0) { "requiredFrames must be positive" }
     }
 
-    val isReady: Boolean get() = frames.size >= requiredFrames
+    /** Frames collected so far. */
+    val size: Int get() = frames.size
+
+    val isReady: Boolean get() = size >= requiredFrames
 
     fun add(embedding: FaceEmbedding) {
         frames += embedding
     }
+
+    /** Similarity of [embedding] to the frames collected so far, or null if there are none. */
+    fun similarityTo(embedding: FaceEmbedding): Float? =
+        if (frames.isEmpty()) null else FaceEmbedding.average(frames) cosine embedding
 
     /** Averaged query embedding, or null if not enough frames yet. */
     fun query(): FaceEmbedding? = if (isReady) FaceEmbedding.average(frames.takeLast(requiredFrames)) else null

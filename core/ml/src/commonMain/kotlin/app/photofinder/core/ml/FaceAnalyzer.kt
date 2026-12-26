@@ -43,6 +43,25 @@ class AnalyzedFace(
     override fun toString(): String = "AnalyzedFace(box=$box)"
 }
 
+/** What [FaceAnalyzer.analyzeLargest] saw in a camera frame. */
+sealed interface LargestFace {
+    /** No face in the frame. */
+    data object None : LargestFace
+
+    /** The largest face is smaller than required: the person is too far away. */
+    data object TooSmall : LargestFace
+
+    /** The largest face is blurred ([AnalyzerConfig.minSharpness]). */
+    data object Blurred : LargestFace
+
+    /** The largest face is good enough and was embedded. */
+    class Found(
+        val face: AnalyzedFace,
+    ) : LargestFace {
+        override fun toString(): String = "Found($face)"
+    }
+}
+
 /**
  * Pipeline A steps 2-5 and pipeline B per frame: decode, EXIF orientation, detection, quality filter, alignment,
  * embedding. Runs on [dispatcher] (CPU-heavy) and is cancellable between faces.
@@ -64,17 +83,38 @@ class FaceAnalyzer(
     /** Faces in an already upright image, e.g. a camera frame. */
     suspend fun analyze(image: RgbImage): List<AnalyzedFace> = withContext(dispatcher) { analyzeUpright(image) }
 
-    private suspend fun analyzeUpright(image: RgbImage): List<AnalyzedFace> {
-        val result = mutableListOf<AnalyzedFace>()
-        val largeEnough = detector.detect(image).filter { min(it.box.width, it.box.height) >= config.minFaceSize }
-        for (face in largeEnough) {
-            val aligned = alignFace(image, face)
-            if (isSharpEnough(aligned)) {
-                result += AnalyzedFace(face.box.normalizedTo(image.width, image.height), embedder.embed(aligned))
+    /**
+     * Only the largest face of an upright camera frame, or why it cannot be used. Other people in the frame are
+     * detected but never embedded. The shorter box side must be at least [minFaceSize] pixels of [image] and at
+     * least [AnalyzerConfig.minFaceSize].
+     */
+    suspend fun analyzeLargest(
+        image: RgbImage,
+        minFaceSize: Float = 0f,
+    ): LargestFace =
+        withContext(dispatcher) {
+            val largest = detector.detect(image).maxByOrNull { it.box.width * it.box.height }
+            when {
+                largest == null -> LargestFace.None
+                largest.shorterSide < maxOf(minFaceSize, config.minFaceSize) -> LargestFace.TooSmall
+                else -> embedIfSharp(image, largest)?.let { LargestFace.Found(it) } ?: LargestFace.Blurred
             }
         }
-        return result
+
+    private suspend fun analyzeUpright(image: RgbImage): List<AnalyzedFace> =
+        detector.detect(image).filter { it.shorterSide >= config.minFaceSize }.mapNotNull { embedIfSharp(image, it) }
+
+    /** Null if the aligned face is too blurry. */
+    private suspend fun embedIfSharp(
+        image: RgbImage,
+        face: DetectedFace,
+    ): AnalyzedFace? {
+        val aligned = alignFace(image, face)
+        if (!isSharpEnough(aligned)) return null
+        return AnalyzedFace(face.box.normalizedTo(image.width, image.height), embedder.embed(aligned))
     }
+
+    private val DetectedFace.shorterSide: Float get() = min(box.width, box.height)
 
     private fun isSharpEnough(aligned: RgbImage) =
         config.minSharpness <= 0f || sharpness(aligned) >= config.minSharpness
