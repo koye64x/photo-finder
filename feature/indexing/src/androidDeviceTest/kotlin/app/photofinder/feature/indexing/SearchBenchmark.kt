@@ -74,7 +74,7 @@ internal class SearchBenchmark(
             queries.transaction {
                 repeat(FACES) { i ->
                     val photo = "photo-${i / FACES_PER_PHOTO}.jpg"
-                    if (i % FACES_PER_PHOTO == 0) queries.upsertPhoto(photo, 0L)
+                    if (i % FACES_PER_PHOTO == 0) queries.upsertPhoto(photo, 0L, 0L, null)
                     val values = (if (i == 0) query else face()).toFloatArray()
                     val bytes = ByteBuffer.allocate(dimension * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
                     bytes.asFloatBuffer().put(values)

@@ -8,7 +8,10 @@ import app.photofinder.core.ml.FaceEmbedding
 import app.photofinder.core.ml.LargestFace
 import app.photofinder.core.ml.MatchResult
 import app.photofinder.core.ml.RgbImage
+import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.firstOrNull
@@ -63,34 +66,42 @@ data class ViewerSessionConfig(
 
 /**
  * Pipeline B for one viewer: the largest face in front of the camera is averaged over several frames and searched
- * in the index of the open folder.
+ * in the index of the open [folder].
  */
 class ViewerSession(
     private val camera: FrameSource,
     private val analyzer: FaceAnalyzer,
     private val findMyPhotos: FindMyPhotos,
+    private val folder: PhotoFolder,
     private val config: ViewerSessionConfig = ViewerSessionConfig(),
 ) {
     /**
      * Runs a session while collected; every collection is a new session. The camera is on only in
      * [ViewerSessionState.Looking]. The viewer's embeddings live inside the collection and are dropped as soon as the
      * search ends or the collection is cancelled, so after "Done" only the shown photos are left to forget. Failures
-     * of the index (e.g. closed because the storage was ejected) propagate to the collector.
+     * of the index and the folder (e.g. the storage was ejected) propagate to the collector.
+     *
+     * The folder is listed while the viewer looks at the camera: on a card with thousands of photos that takes
+     * seconds. A photo replaced after that is caught when it is read (`readUnchangedPhoto`).
      */
     fun run(): Flow<ViewerSessionState> =
         flow {
-            emit(ViewerSessionState.Looking(ViewerHint.LOOK_AT_CAMERA, 0, config.requiredFrames))
-            val query =
-                try {
-                    recognizeViewer()
-                } catch (_: CameraUnavailableException) {
-                    null
+            coroutineScope {
+                val listed = async { folder.listPhotos() }
+                emit(ViewerSessionState.Looking(ViewerHint.LOOK_AT_CAMERA, 0, config.requiredFrames))
+                val query =
+                    try {
+                        recognizeViewer()
+                    } catch (_: CameraUnavailableException) {
+                        null
+                    }
+                if (query == null) {
+                    listed.cancel()
+                    emit(ViewerSessionState.CameraUnavailable)
+                } else {
+                    emit(ViewerSessionState.Searching)
+                    emit(ViewerSessionState.Found(findMyPhotos.find(query, listed.await())))
                 }
-            if (query == null) {
-                emit(ViewerSessionState.CameraUnavailable)
-            } else {
-                emit(ViewerSessionState.Searching)
-                emit(ViewerSessionState.Found(findMyPhotos.find(query)))
             }
         }
 

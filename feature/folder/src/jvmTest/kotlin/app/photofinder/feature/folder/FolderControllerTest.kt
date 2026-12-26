@@ -1,6 +1,7 @@
 package app.photofinder.feature.folder
 
 import app.cash.sqldelight.db.SqlDriver
+import app.photofinder.core.db.IndexedPhoto
 import app.photofinder.core.db.faceIndexFileName
 import app.photofinder.core.db.openFaceIndexDriver
 import app.photofinder.core.keys.FolderId
@@ -54,7 +55,10 @@ class FolderControllerTest {
             assertTrue(storage.drivers.single().closed)
 
             controller.open(storage)
-            assertEquals(mapOf(PHOTO.id to PHOTO.lastModifiedMillis), controller.awaitOpen().index.indexedPhotos())
+            assertEquals(
+                mapOf(PHOTO.id to IndexedPhoto(PHOTO, content = null)),
+                controller.awaitOpen().index.indexedPhotos(),
+            )
             controller.close()
         }
 

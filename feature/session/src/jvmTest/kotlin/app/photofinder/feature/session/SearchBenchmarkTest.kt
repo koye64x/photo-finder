@@ -106,9 +106,10 @@ class SearchBenchmarkTest {
         query: FaceEmbedding,
     ): Row {
         val search = FindMyPhotos(index, THRESHOLDS)
+        val listed = index.indexedPhotos().values.map { it.photo }
         var found = 0
-        val first = elapsedMs { found = search.find(query).let { it.sure.size + it.maybe.size } }
-        val ms = medianMs { search.find(query) }
+        val first = elapsedMs { found = search.find(query, listed).let { it.sure.size + it.maybe.size } }
+        val ms = medianMs { search.find(query, listed) }
         return Row(model, dimension, name, first, ms, found)
     }
 
@@ -123,7 +124,7 @@ class SearchBenchmarkTest {
         val queries = FaceIndexDatabase(driver).faceIndexQueries
         queries.transaction {
             for ((ref, faces) in photos) {
-                queries.upsertPhoto(ref.id.value, ref.lastModifiedMillis)
+                queries.upsertPhoto(ref.id.value, ref.lastModifiedMillis, ref.sizeBytes, null)
                 for (face in faces) {
                     val values = face.embedding.toFloatArray()
                     val bytes = ByteBuffer.allocate(values.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)

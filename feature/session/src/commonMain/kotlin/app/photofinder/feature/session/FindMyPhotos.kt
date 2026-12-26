@@ -7,6 +7,7 @@ import app.photofinder.core.ml.Match
 import app.photofinder.core.ml.MatchResult
 import app.photofinder.core.ml.MatchThresholds
 import app.photofinder.core.storage.PhotoId
+import app.photofinder.core.storage.PhotoRef
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,10 +53,21 @@ class FindMyPhotos(
     private val thresholds: MatchThresholds,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
-    suspend fun find(query: FaceEmbedding): MatchResult<PhotoId> {
+    /**
+     * Searches only photos that are in the folder now, in the version that was indexed; [listed] is the current
+     * listing. The index also keeps deleted photos and, until they are indexed again, old faces of replaced ones:
+     * they are left out before the query is expanded, so they cannot affect other results either.
+     */
+    suspend fun find(
+        query: FaceEmbedding,
+        listed: List<PhotoRef>,
+    ): MatchResult<PhotoId> {
+        val indexed = index.indexedPhotos()
         val vectors = index.faceVectors()
         return withContext(dispatcher) {
-            val result = FaceMatcher.searchExpanded(query, vectors.embeddings, thresholds)
+            val current = listed.filter { indexed[it.id]?.photo == it }.mapTo(HashSet()) { it.id }
+            val result =
+                FaceMatcher.searchExpanded(query, vectors.embeddings, thresholds) { vectors.photoIds[it] in current }
 
             // A photo may contain several faces close to the query; keep the best one per photo.
             val best =

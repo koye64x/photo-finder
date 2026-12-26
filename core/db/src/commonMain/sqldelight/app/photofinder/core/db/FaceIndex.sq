@@ -13,7 +13,12 @@ CREATE TABLE embedding_space (
 
 CREATE TABLE photo (
     id TEXT NOT NULL PRIMARY KEY,
-    last_modified INTEGER NOT NULL
+    last_modified INTEGER NOT NULL,
+    -- Added in schema version 3. Rows from version 2 have size -1, which no file has, and no fingerprint: such photos
+    -- count as changed, so they are not searched until they are indexed again.
+    size_bytes INTEGER NOT NULL DEFAULT -1,
+    -- ContentFingerprint of the analyzed bytes.
+    fingerprint INTEGER
 );
 
 -- Embedding: L2-normalized float32 values, little-endian (see EmbeddingCodec).
@@ -29,7 +34,7 @@ CREATE TABLE face (
 CREATE INDEX face_photo_id ON face(photo_id);
 
 upsertPhoto:
-INSERT OR REPLACE INTO photo(id, last_modified) VALUES (?, ?);
+INSERT OR REPLACE INTO photo(id, last_modified, size_bytes, fingerprint) VALUES (?, ?, ?, ?);
 
 insertFace:
 INSERT INTO face(photo_id, box_left, box_top, box_right, box_bottom, embedding) VALUES (?, ?, ?, ?, ?, ?);
@@ -38,7 +43,7 @@ deleteFacesOf:
 DELETE FROM face WHERE photo_id = ?;
 
 indexedPhotos:
-SELECT id, last_modified FROM photo;
+SELECT id, last_modified, size_bytes, fingerprint FROM photo;
 
 allFaces:
 SELECT photo_id, box_left, box_top, box_right, box_bottom, embedding FROM face ORDER BY rowid;

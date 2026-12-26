@@ -5,6 +5,7 @@ import app.photofinder.core.ml.BoundingBox
 import app.photofinder.core.ml.EmbeddingMatrix
 import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
+import app.photofinder.core.storage.ContentFingerprint
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import kotlinx.coroutines.Dispatchers
@@ -98,24 +99,22 @@ class SqlFaceIndex private constructor(
             }
     }
 
-    override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+    override suspend fun putAll(photos: List<PhotoFaces>) {
         requireOwnFaces(photos)
-        require(photos.values.all { faces -> faces.all { it.embedding.dimension == space.dimension } }) {
+        require(photos.all { photo -> photo.faces.all { it.embedding.dimension == space.dimension } }) {
             "Embeddings must have dimension ${space.dimension} of ${space.id}"
         }
         withContext(ioContext) {
             queries.transaction {
-                for ((photo, faces) in photos) replaceFaces(photo, faces)
+                photos.forEach(::replaceFaces)
             }
         }
         invalidateVectors()
     }
 
-    private fun replaceFaces(
-        photo: PhotoRef,
-        faces: List<IndexedFace>,
-    ) {
-        queries.upsertPhoto(photo.id.value, photo.lastModifiedMillis)
+    private fun replaceFaces(analyzed: PhotoFaces) {
+        val (photo, faces, content) = analyzed
+        queries.upsertPhoto(photo.id.value, photo.lastModifiedMillis, photo.sizeBytes, content?.value)
         queries.deleteFacesOf(photo.id.value)
         for (face in faces) {
             queries.insertFace(
@@ -129,9 +128,13 @@ class SqlFaceIndex private constructor(
         }
     }
 
-    override suspend fun indexedPhotos(): Map<PhotoId, Long> =
+    override suspend fun indexedPhotos(): Map<PhotoId, IndexedPhoto> =
         withContext(ioContext) {
-            queries.indexedPhotos().executeAsList().associate { PhotoId(it.id) to it.last_modified }
+            queries
+                .indexedPhotos { id, lastModified, size, fingerprint ->
+                    IndexedPhoto(PhotoRef(PhotoId(id), lastModified, size), fingerprint?.let(::ContentFingerprint))
+                }.executeAsList()
+                .associateBy { it.photo.id }
         }
 
     override suspend fun allFaces(): List<IndexedFace> =

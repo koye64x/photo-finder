@@ -16,6 +16,7 @@ import app.photofinder.core.ml.MatchThresholds
 import app.photofinder.core.ml.PhotoDecoder
 import app.photofinder.core.ml.Point
 import app.photofinder.core.ml.RgbImage
+import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import app.photofinder.feature.session.ViewerSessionState.CameraUnavailable
@@ -25,6 +26,7 @@ import app.photofinder.feature.session.ViewerSessionState.Searching
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -75,6 +77,18 @@ class ViewerSessionTest {
         return CameraFrame(SIDE, SIDE, 0, ByteArray(SIDE * SIDE * RgbImage.CHANNELS) { color[it % color.size] })
     }
 
+    private class FakeFolder(
+        private val photos: List<PhotoRef>,
+    ) : PhotoFolder {
+        override val availability = flowOf(true)
+
+        override suspend fun isAvailable() = true
+
+        override suspend fun listPhotos() = photos
+
+        override suspend fun readPhoto(id: PhotoId) = error("A session does not read photos")
+    }
+
     private suspend fun TestScope.session(camera: FrameSource): ViewerSession {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val index = InMemoryFaceIndex()
@@ -86,6 +100,7 @@ class ViewerSessionTest {
             camera,
             FaceAnalyzer(decoder, detector, embedder, dispatcher = dispatcher),
             FindMyPhotos(index, MatchThresholds(sure = 0.9f, maybe = 0.6f), dispatcher),
+            FakeFolder(index.indexedPhotos().values.map { it.photo }),
             config,
         )
     }

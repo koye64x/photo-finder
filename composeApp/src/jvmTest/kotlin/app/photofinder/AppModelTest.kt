@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.camera.CameraFrame
 import app.photofinder.core.camera.CameraUnavailableException
 import app.photofinder.core.camera.FrameSource
+import app.photofinder.core.db.IndexedPhoto
 import app.photofinder.core.db.openInMemoryFaceIndexDriver
 import app.photofinder.core.keys.FolderId
 import app.photofinder.core.keys.InMemoryKeyBlobStore
@@ -20,6 +21,7 @@ import app.photofinder.core.ml.MatchThresholds
 import app.photofinder.core.ml.PhotoDecoder
 import app.photofinder.core.ml.Point
 import app.photofinder.core.ml.RgbImage
+import app.photofinder.core.storage.ContentFingerprint
 import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoNotFoundException
@@ -205,10 +207,34 @@ class AppModelTest {
             assertIs<FolderState.Open>(model.state.value.folder)
         }
 
+    /** Another picture under the same name must reach the guest neither from the results nor from a new search. */
+    @Test
+    fun replacedPhotoIsNotShown() =
+        runTest {
+            val model = model()
+            model.openFolder(storage)
+            model.awaitIndexed(2)
+            model.startGuest()
+            val images = model.awaitResults().images
+            assertNotNull(images.fullScreen(PhotoId("alice.jpg")))
+
+            storage.files["alice.jpg"] = BOB
+            assertNull(images.fullScreen(PhotoId("alice.jpg")))
+            assertNull(images.thumbnail(PhotoId("alice.jpg")))
+
+            storage.modified["alice.jpg"] = 2
+            model.startGuest()
+            assertEquals(emptyList(), model.awaitResults().photos.sure)
+        }
+
     @Test
     fun imagesAreNullForMissingPhotos() =
         runTest {
-            val images = PhotoImages(storage.photos, FakeFaces)
+            val indexed =
+                listOf("alice.jpg", "missing.jpg").map(::PhotoId).associateWith {
+                    IndexedPhoto(PhotoRef(it, 1, 1), ContentFingerprint.of(byteArrayOf(ALICE)))
+                }
+            val images = PhotoImages(storage.photos, indexed, FakeFaces)
 
             val image = assertNotNull(images.thumbnail(PhotoId("alice.jpg")))
             assertEquals(SIDE to SIDE, image.width to image.height)
@@ -234,6 +260,7 @@ class AppModelTest {
         val available = MutableStateFlow(true)
         val drivers = mutableListOf<SqlDriver>()
         val listings = MutableStateFlow(0)
+        val modified = mutableMapOf<String, Long>()
 
         override val photos =
             object : PhotoFolder {
@@ -242,7 +269,7 @@ class AppModelTest {
                 override suspend fun isAvailable() = available.value
 
                 override suspend fun listPhotos() =
-                    files.map { (name, _) -> PhotoRef(PhotoId(name), 1, 1) }.also { listings.value++ }
+                    files.map { (name, _) -> PhotoRef(PhotoId(name), modified[name] ?: 1, 1) }.also { listings.value++ }
 
                 override suspend fun readPhoto(id: PhotoId) =
                     byteArrayOf(files[id.value] ?: throw PhotoNotFoundException(id))

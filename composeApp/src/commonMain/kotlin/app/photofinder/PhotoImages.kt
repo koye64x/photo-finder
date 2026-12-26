@@ -1,6 +1,7 @@
 package app.photofinder
 
 import androidx.compose.ui.graphics.ImageBitmap
+import app.photofinder.core.db.IndexedPhoto
 import app.photofinder.core.ml.ExifOrientation
 import app.photofinder.core.ml.PhotoDecoder
 import app.photofinder.core.ml.RgbImage
@@ -8,6 +9,7 @@ import app.photofinder.core.ml.applyExifOrientation
 import app.photofinder.core.ml.scaledToFit
 import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
+import app.photofinder.core.storage.readUnchangedPhoto
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -19,10 +21,12 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Photos of one guest's results for the screen, upright and scaled down. Images stay in memory and go with this
- * object when the guest is done.
+ * object when the guest is done. A photo whose file is no longer the one in [indexed] is not shown: it may be a picture
+ * of somebody else.
  */
 class PhotoImages(
     private val folder: PhotoFolder,
+    private val indexed: Map<PhotoId, IndexedPhoto>,
     private val decoder: PhotoDecoder,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
@@ -52,13 +56,16 @@ class PhotoImages(
     ): ImageBitmap? =
         loads.withPermit {
             try {
-                withContext(dispatcher) { decodeUpright(folder.readPhoto(id), maxSide).toImageBitmap() }
+                withContext(dispatcher) {
+                    val bytes = folder.readUnchangedPhoto(id, indexed[id]?.content)
+                    decodeUpright(bytes, maxSide).toImageBitmap()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (
                 @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
             ) {
-                // Deleted, ejected or broken file: decoders throw many types, and the guest sees a placeholder.
+                // Deleted, replaced, ejected or broken file (decoders throw many types): the guest sees a placeholder.
                 null
             }
         }

@@ -9,7 +9,10 @@ value class PhotoId(
     val value: String,
 )
 
-/** A photo file in the photo folder. Name + modification time drive incremental indexing. */
+/**
+ * A photo file in the photo folder. All three together are a version of the file: if any differs from the index, the
+ * file is indexed again, and its old faces are not searched.
+ */
 data class PhotoRef(
     val id: PhotoId,
     val lastModifiedMillis: Long,

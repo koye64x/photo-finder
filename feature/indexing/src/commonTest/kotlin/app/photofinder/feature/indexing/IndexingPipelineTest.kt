@@ -3,8 +3,11 @@ package app.photofinder.feature.indexing
 import app.photofinder.core.db.FaceIndex
 import app.photofinder.core.db.InMemoryFaceIndex
 import app.photofinder.core.db.IndexedFace
+import app.photofinder.core.db.IndexedPhoto
+import app.photofinder.core.db.PhotoFaces
 import app.photofinder.core.ml.BoundingBox
 import app.photofinder.core.ml.FaceEmbedding
+import app.photofinder.core.storage.ContentFingerprint
 import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
@@ -41,7 +44,8 @@ class IndexingPipelineTest {
     private fun photo(
         name: String,
         modified: Long = 1,
-    ) = PhotoRef(PhotoId(name), modified, 100)
+        size: Long = 100,
+    ) = PhotoRef(PhotoId(name), modified, size)
 
     @Test
     fun indexesInBatchesAndSkipsAlreadyIndexed() =
@@ -68,6 +72,21 @@ class IndexingPipelineTest {
 
             assertEquals(1, pipeline.runBatch(10).processed)
             assertEquals(1, index.allFaces().size)
+        }
+
+    @Test
+    fun reindexesPhotoOfAnotherSizeWithTheSameTime() =
+        runTest {
+            val storage = FakeStorage(listOf(photo("a.jpg")))
+            val index = InMemoryFaceIndex()
+            val pipeline = IndexingPipeline(storage, index, oneFace)
+            pipeline.runBatch(10)
+
+            storage.photos = listOf(photo("a.jpg", size = 101))
+
+            assertEquals(1, pipeline.runBatch(10).processed)
+            val indexed = IndexedPhoto(photo("a.jpg", size = 101), ContentFingerprint.of(ByteArray(0)))
+            assertEquals(mapOf(PhotoId("a.jpg") to indexed), index.indexedPhotos())
         }
 
     @Test
@@ -179,7 +198,7 @@ class IndexingPipelineTest {
             val writes = mutableListOf<Int>()
             val index =
                 object : FaceIndex by InMemoryFaceIndex() {
-                    override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+                    override suspend fun putAll(photos: List<PhotoFaces>) {
                         delay(36)
                         writes += photos.size
                     }
@@ -232,7 +251,7 @@ class IndexingPipelineTest {
         runTest {
             val index =
                 object : FaceIndex by InMemoryFaceIndex() {
-                    override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>): Unit = error("Disk full")
+                    override suspend fun putAll(photos: List<PhotoFaces>): Unit = error("Disk full")
                 }
             val pipeline = IndexingPipeline(FakeStorage(listOf(photo("a.jpg"))), index, oneFace, parallelism = 2)
 

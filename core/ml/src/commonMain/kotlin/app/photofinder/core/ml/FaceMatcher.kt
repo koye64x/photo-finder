@@ -46,20 +46,22 @@ object FaceMatcher {
 
     /**
      * Query expansion: searches again with the centroid of the query and its sure matches, which helps find
-     * photos where the face differs from the selfie (angle, lighting). Each row keeps its best similarity.
+     * photos where the face differs from the selfie (angle, lighting). Each row keeps its best similarity. Rows that
+     * are not [included] take no part: they are neither returned nor used in the centroid.
      */
     fun searchExpanded(
         query: FaceEmbedding,
         matrix: EmbeddingMatrix,
         thresholds: MatchThresholds,
+        included: (Int) -> Boolean = { true },
     ): MatchResult<Int> {
         val first = matrix.similarities(query)
-        val sureRows = first.indices.filter { first[it] >= thresholds.sure }
-        if (sureRows.isEmpty()) return classify(first, thresholds)
+        val sureRows = first.indices.filter { first[it] >= thresholds.sure && included(it) }
+        if (sureRows.isEmpty()) return classify(first, thresholds, included)
 
         val centroid = FaceEmbedding.average(listOf(query) + sureRows.map(matrix::row))
         val second = matrix.similarities(centroid)
-        return classify(FloatArray(first.size) { max(first[it], second[it]) }, thresholds)
+        return classify(FloatArray(first.size) { max(first[it], second[it]) }, thresholds, included)
     }
 
     fun <K> search(
@@ -77,10 +79,11 @@ object FaceMatcher {
     private fun classify(
         similarities: FloatArray,
         thresholds: MatchThresholds,
+        included: (Int) -> Boolean = { true },
     ): MatchResult<Int> {
         val matches =
             similarities.indices
-                .filter { similarities[it] >= thresholds.maybe }
+                .filter { similarities[it] >= thresholds.maybe && included(it) }
                 .map { Match(it, similarities[it]) }
                 .sortedByDescending { it.similarity }
         return MatchResult(

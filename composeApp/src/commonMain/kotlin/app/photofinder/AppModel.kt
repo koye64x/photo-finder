@@ -175,8 +175,9 @@ class AppModel(
                     indexing?.cancelAndJoin()
                     val search = FindMyPhotos(folder.index, faces.thresholds)
                     onIndexFailure({ it.copy(guest = GuestState.Failed) }) {
-                        ViewerSession(camera, faces.analyzer, search).run().collect { session ->
-                            mutableState.update { it.copy(guest = session.toGuestState()) }
+                        ViewerSession(camera, faces.analyzer, search, folder.storage.photos).run().collect { session ->
+                            val guest = session.toGuestState()
+                            mutableState.update { it.copy(guest = guest) }
                         }
                     }
                 }
@@ -189,10 +190,11 @@ class AppModel(
             startIndexing()
         }
 
-        private fun ViewerSessionState.toGuestState(): GuestState =
+        private suspend fun ViewerSessionState.toGuestState(): GuestState =
             when (this) {
                 is ViewerSessionState.Found -> {
-                    GuestState.Results(photos, PhotoImages(folder.storage.photos, faces.decoder))
+                    val images = PhotoImages(folder.storage.photos, folder.index.indexedPhotos(), faces.decoder)
+                    GuestState.Results(photos, images)
                 }
 
                 else -> {

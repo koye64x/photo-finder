@@ -2,6 +2,9 @@ package app.photofinder.feature.indexing
 
 import app.photofinder.core.db.FaceIndex
 import app.photofinder.core.db.IndexedFace
+import app.photofinder.core.db.IndexedPhoto
+import app.photofinder.core.db.PhotoFaces
+import app.photofinder.core.storage.ContentFingerprint
 import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
@@ -25,11 +28,11 @@ fun interface PhotoFaceExtractor {
     ): List<IndexedFace>
 }
 
-/** Photos that are new or changed since they were indexed (by name and modification time). */
+/** Photos that are new or changed since they were indexed (by name, modification time and size). */
 fun selectPhotosToIndex(
     photos: List<PhotoRef>,
-    indexed: Map<PhotoId, Long>,
-): List<PhotoRef> = photos.filter { indexed[it.id] != it.lastModifiedMillis }
+    indexed: Map<PhotoId, IndexedPhoto>,
+): List<PhotoRef> = photos.filter { indexed[it.id]?.photo != it }
 
 /**
  * How many photos to analyze at the same time on a device with [cpus] cores and a heap limit of [maxHeapBytes].
@@ -123,7 +126,8 @@ class IndexingPipeline(
 
     private suspend fun analyze(photo: PhotoRef): AnalyzedPhoto =
         try {
-            AnalyzedPhoto.Faces(photo, extractor.extract(photo, storage.readPhoto(photo.id)))
+            val bytes = storage.readPhoto(photo.id)
+            AnalyzedPhoto.Faces(PhotoFaces(photo, extractor.extract(photo, bytes), ContentFingerprint.of(bytes)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: StorageUnavailableException) {
@@ -136,8 +140,8 @@ class IndexingPipeline(
         }
 
     private suspend fun save(photos: List<AnalyzedPhoto>) {
-        val analyzed = photos.filterIsInstance<AnalyzedPhoto.Faces>()
-        if (analyzed.isNotEmpty()) index.putAll(analyzed.associate { it.photo to it.faces })
+        val analyzed = photos.filterIsInstance<AnalyzedPhoto.Faces>().map { it.found }
+        if (analyzed.isNotEmpty()) index.putAll(analyzed)
         analyzed.forEach { failed.remove(it.photo.id) }
         photos.filterIsInstance<AnalyzedPhoto.Failure>().forEach { failed[it.failed.photo.id] = it.failed }
     }
@@ -145,8 +149,7 @@ class IndexingPipeline(
 
 private sealed interface AnalyzedPhoto {
     class Faces(
-        val photo: PhotoRef,
-        val faces: List<IndexedFace>,
+        val found: PhotoFaces,
     ) : AnalyzedPhoto
 
     class Failure(

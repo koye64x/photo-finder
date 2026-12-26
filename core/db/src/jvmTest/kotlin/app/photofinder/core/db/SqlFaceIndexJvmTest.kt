@@ -37,7 +37,7 @@ class SqlFaceIndexJvmTest {
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f), face("a.jpg", 2f)))
                 index.put(photo("empty.jpg", 200), emptyList())
 
-                assertEquals(mapOf(PhotoId("a.jpg") to 100L, PhotoId("empty.jpg") to 200L), index.indexedPhotos())
+                assertEquals(mapOf(PhotoId("a.jpg") to 100L, PhotoId("empty.jpg") to 200L), index.modified())
                 val faces = index.allFaces()
                 assertEquals(2, faces.size)
                 assertEquals(BoundingBox(1f, 2f, 11f, 12f), faces[0].box)
@@ -75,7 +75,7 @@ class SqlFaceIndexJvmTest {
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f), face("a.jpg", 2f)))
                 index.put(photo("a.jpg", 300), listOf(face("a.jpg", 3f)))
 
-                assertEquals(mapOf(PhotoId("a.jpg") to 300L), index.indexedPhotos())
+                assertEquals(mapOf(PhotoId("a.jpg") to 300L), index.modified())
                 assertEquals(1, index.allFaces().size)
             }
         }
@@ -86,22 +86,25 @@ class SqlFaceIndexJvmTest {
             SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
                 index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f)))
                 index.putAll(
-                    mapOf(
-                        photo("a.jpg", 200) to listOf(face("a.jpg", 2f), face("a.jpg", 3f)),
-                        photo("b.jpg", 200) to listOf(face("b.jpg", 4f)),
-                        photo("empty.jpg", 200) to emptyList(),
+                    listOf(
+                        PhotoFaces(photo("a.jpg", 200), listOf(face("a.jpg", 2f), face("a.jpg", 3f)), null),
+                        PhotoFaces(photo("b.jpg", 200), listOf(face("b.jpg", 4f)), null),
+                        PhotoFaces(photo("empty.jpg", 200), emptyList(), null),
                     ),
                 )
                 val indexed = mapOf("a.jpg" to 200L, "b.jpg" to 200L, "empty.jpg" to 200L).mapKeys { PhotoId(it.key) }
-                assertEquals(indexed, index.indexedPhotos())
+                assertEquals(indexed, index.modified())
                 assertEquals(listOf("a.jpg", "a.jpg", "b.jpg"), index.allFaces().map { it.photoId.value })
 
                 assertFailsWith<IllegalArgumentException> {
                     index.putAll(
-                        mapOf(photo("c.jpg", 1) to emptyList(), photo("d.jpg", 1) to listOf(face("a.jpg", 1f))),
+                        listOf(
+                            PhotoFaces(photo("c.jpg", 1), emptyList(), null),
+                            PhotoFaces(photo("d.jpg", 1), listOf(face("a.jpg", 1f)), null),
+                        ),
                     )
                 }
-                assertEquals(indexed, index.indexedPhotos())
+                assertEquals(indexed, index.modified())
             }
         }
 
@@ -235,6 +238,18 @@ class SqlFaceIndexJvmTest {
         }
 
     @Test
+    fun migratesV2Fixture() =
+        runTest {
+            javaClass.classLoader.getResourceAsStream(FaceIndexFixture.V2_RESOURCE)!!.use { Files.copy(it, file) }
+
+            SqlFaceIndex.open(openFaceIndexDriver(file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.assertV2Migrated(it)
+                FaceIndexFixture.write(it)
+                FaceIndexFixture.assertContent(it)
+            }
+        }
+
+    @Test
     fun keepsV1FixtureButDoesNotSearchIt() =
         runTest {
             javaClass.classLoader.getResourceAsStream(FaceIndexFixture.V1_RESOURCE)!!.use { Files.copy(it, file) }
@@ -244,7 +259,7 @@ class SqlFaceIndexJvmTest {
 
     /**
      * Regenerates the fixture when the schema changes:
-     * `PHOTOFINDER_WRITE_DB_FIXTURE=core/db/fixtures/face-index-v3.db ./gradlew :core:db:jvmTest`, then point
+     * `PHOTOFINDER_WRITE_DB_FIXTURE=core/db/fixtures/face-index-v4.db ./gradlew :core:db:jvmTest`, then point
      * [FaceIndexFixture.RESOURCE] at the new file. Keep the old files: the new version must still read them.
      */
     @Test
@@ -256,6 +271,8 @@ class SqlFaceIndexJvmTest {
             }
             Files.copy(file, Path.of(target))
         }
+
+    private suspend fun FaceIndex.modified() = indexedPhotos().mapValues { it.value.photo.lastModifiedMillis }
 
     private fun photo(
         name: String,

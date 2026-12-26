@@ -33,7 +33,8 @@
 :core:ml           FaceEmbedding, EmbeddingMatrix, FaceMatcher (поиск, пороги, расширение запроса), FaceAnalyzer, YuNetDetector,
                    ModelFaceEmbedder, EmbeddingSpace, выравнивание, EXIF; jvmMain: OrtInferenceSession, ImageIoPhotoDecoder;
                    androidMain: OrtInferenceSession, BitmapFactoryPhotoDecoder; fixtures/ — эталон совпадения JVM и Android
-:core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; androidMain: SafPhotoFolder (фото
+:core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; ContentFingerprint, readUnchangedPhoto —
+                   чтение фото для гостя (экран, печать, QR) со сверкой с индексом; androidMain: SafPhotoFolder (фото
                    через SAF, dataDir на той же карте, сигнал извлечения), FolderGrants (доступ между запусками)
 :core:camera       FrameSource, CameraFrame, uprightRgbFrame (RGBA → RGB с поворотом), ListFrameSource (fake);
                    androidMain: CameraXFrameSource (ImageAnalysis, фронтальная камера)
@@ -43,7 +44,7 @@
                    jvmMain: io.github.willena:sqlite-jdbc); fixtures/ — файлы индекса для кроссплатформенного теста
 :core:keys         FolderKeyStore, WrappedFolderKeyStore, KeyWrapper; androidMain: AndroidKeystoreKeyWrapper,
                    jvmMain: SoftwareKeyWrapper (ключи в памяти)
-:feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени и mtime; IndexingRunner — индексация в
+:feature:indexing  IndexingPipeline — конвейер A, порции, инкремент по имени, mtime и размеру; IndexingRunner — индексация в
                    переднем плане с прогрессом; FaceAnalyzer.asPhotoFaceExtractor
 :feature:session   EmbeddingAccumulator, FindMyPhotos, ViewerSession (один смотрящий, подсказки) — конвейер B
 :feature:print     PrintSelection — выбор и лимит печати

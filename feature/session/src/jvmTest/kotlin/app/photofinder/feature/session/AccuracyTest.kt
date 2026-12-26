@@ -207,7 +207,7 @@ private class FindMyPhotosRunner(
         query: FaceEmbedding,
         thresholds: MatchThresholds,
     ): Pair<Set<String>, Set<String>> {
-        val result = FindMyPhotos(index, thresholds).find(query)
+        val result = FindMyPhotos(index, thresholds).find(query, index.indexedPhotos().values.map { it.photo })
         return result.sure.map { it.key.value }.toSet() to result.maybe.map { it.key.value }.toSet()
     }
 }

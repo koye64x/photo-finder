@@ -38,6 +38,18 @@ class AndroidFaceIndexDriverTest {
         }
 
     @Test
+    fun migratesV2FileWrittenOnJvm() =
+        runTest {
+            javaClass.classLoader!!.getResourceAsStream(FaceIndexFixture.V2_RESOURCE)!!.use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+
+            SqlFaceIndex.open(openFaceIndexDriver(context, file, FaceIndexFixture.key), FaceIndexFixture.space).use {
+                FaceIndexFixture.assertV2Migrated(it)
+            }
+        }
+
+    @Test
     fun migratesV1FileWrittenOnJvmAndKeepsIt() =
         runTest {
             javaClass.classLoader!!.getResourceAsStream(FaceIndexFixture.V1_RESOURCE)!!.use { input ->

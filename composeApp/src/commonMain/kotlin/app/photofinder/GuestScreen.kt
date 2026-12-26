@@ -204,7 +204,7 @@ private fun Photo(
 
             is PhotoLoad.Ready -> {
                 if (current.image == null) {
-                    Text("Фото не открывается", color = Color.Gray)
+                    Text("Фото недоступно", color = Color.Gray)
                 } else {
                     Image(current.image, contentDescription = null, Modifier.fillMaxSize(), contentScale = contentScale)
                 }

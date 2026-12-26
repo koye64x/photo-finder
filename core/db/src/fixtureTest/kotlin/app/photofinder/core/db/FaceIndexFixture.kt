@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.ml.BoundingBox
 import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.ml.FaceEmbedding
+import app.photofinder.core.storage.ContentFingerprint
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import kotlin.test.assertEquals
@@ -12,11 +13,13 @@ import kotlin.test.assertNull
 
 /**
  * Content of the fixture files: synthetic faces (no real biometrics) in [space] under a fixed test key.
- * [RESOURCE] (schema 2) was written on JVM by `SqlFaceIndexJvmTest.writeFixture`; every platform must read it back
- * unchanged. [V1_RESOURCE] holds the same content in schema 1, which did not record the space.
+ * [RESOURCE] (schema 3) was written on JVM by `SqlFaceIndexJvmTest.writeFixture`; every platform must read it back
+ * unchanged. [V2_RESOURCE] holds the same photos and faces without sizes and fingerprints, [V1_RESOURCE]
+ * is from schema 1, which did not record the space either.
  */
 object FaceIndexFixture {
-    const val RESOURCE = "face-index-v2.db"
+    const val RESOURCE = "face-index-v3.db"
+    const val V2_RESOURCE = "face-index-v2.db"
     const val V1_RESOURCE = "face-index-v1.db"
 
     /** A literal, not `EmbedderSpec.SFACE.space`: the file keeps its space when the preprocessing version moves on. */
@@ -26,8 +29,8 @@ object FaceIndexFixture {
 
     val photos =
         listOf(
-            PhotoRef(PhotoId("DSC_0001.jpg"), lastModifiedMillis = 1_764_000_000_000, sizeBytes = 1),
-            PhotoRef(PhotoId("DSC_0002.jpg"), lastModifiedMillis = 1_764_000_060_000, sizeBytes = 1),
+            PhotoRef(PhotoId("DSC_0001.jpg"), lastModifiedMillis = 1_764_000_000_000, sizeBytes = 5_000_000_000),
+            PhotoRef(PhotoId("DSC_0002.jpg"), lastModifiedMillis = 1_764_000_060_000, sizeBytes = 2_345_678),
             PhotoRef(PhotoId("empty.jpg"), lastModifiedMillis = 1_764_000_120_000, sizeBytes = 1),
         )
 
@@ -39,11 +42,24 @@ object FaceIndexFixture {
         )
 
     suspend fun write(index: FaceIndex) {
-        for (photo in photos) index.put(photo, faces.getValue(photo.id))
+        for (photo in photos) index.put(photo, faces.getValue(photo.id), contentOf(photo))
     }
 
     suspend fun assertContent(index: FaceIndex) {
-        assertEquals(photos.associate { it.id to it.lastModifiedMillis }, index.indexedPhotos())
+        assertEquals(photos.associate { it.id to IndexedPhoto(it, contentOf(it)) }, index.indexedPhotos())
+        assertFaces(index)
+    }
+
+    /** A schema 2 file keeps its faces, but no listed photo matches the versions in it: all get indexed again. */
+    suspend fun assertV2Migrated(index: FaceIndex) {
+        val expected = photos.associate { it.id to IndexedPhoto(it.copy(sizeBytes = -1), content = null) }
+        assertEquals(expected, index.indexedPhotos())
+        assertFaces(index)
+    }
+
+    private fun contentOf(photo: PhotoRef) = ContentFingerprint.of(photo.id.value.encodeToByteArray())
+
+    private suspend fun assertFaces(index: FaceIndex) {
         val expected = faces.values.flatten()
         val actual = index.allFaces()
         assertEquals(expected.size, actual.size)

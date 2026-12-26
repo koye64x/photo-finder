@@ -1,7 +1,7 @@
 package app.photofinder.feature.indexing
 
 import app.photofinder.core.db.FaceIndex
-import app.photofinder.core.db.IndexedFace
+import app.photofinder.core.db.PhotoFaces
 import app.photofinder.core.ml.DetectedFace
 import app.photofinder.core.ml.FaceDetector
 import app.photofinder.core.ml.FaceEmbedder
@@ -82,7 +82,7 @@ internal class StageTimes {
 
     fun index(index: FaceIndex) =
         object : FaceIndex by index {
-            override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+            override suspend fun putAll(photos: List<PhotoFaces>) {
                 measure(WRITE) { index.putAll(photos) }
                 repeat(photos.size) { finishedPhotos += System.nanoTime() }
             }
