@@ -109,6 +109,21 @@ class AppModelTest {
             )
         }
 
+    /** The click may come while the finished run is still returning; repeated, because that moment is short. */
+    @Test
+    fun clickRightAfterIndexingIsDoneIsNotLost() =
+        runTest {
+            repeat(100) {
+                val storage = FakeStorage(mutableMapOf("alice.jpg" to ALICE))
+                val model = model()
+                model.openFolder(storage)
+                model.awaitIndexed(1)
+
+                model.indexNewPhotos()
+                storage.listings.first { it == 2 }
+            }
+        }
+
     @Test
     fun ejectEndsTheSessionAndInsertIndexesAgain() =
         runTest {
@@ -218,6 +233,7 @@ class AppModelTest {
     ) : FolderStorage {
         val available = MutableStateFlow(true)
         val drivers = mutableListOf<SqlDriver>()
+        val listings = MutableStateFlow(0)
 
         override val photos =
             object : PhotoFolder {
@@ -225,7 +241,8 @@ class AppModelTest {
 
                 override suspend fun isAvailable() = available.value
 
-                override suspend fun listPhotos() = files.map { (name, _) -> PhotoRef(PhotoId(name), 1, 1) }
+                override suspend fun listPhotos() =
+                    files.map { (name, _) -> PhotoRef(PhotoId(name), 1, 1) }.also { listings.value++ }
 
                 override suspend fun readPhoto(id: PhotoId) =
                     byteArrayOf(files[id.value] ?: throw PhotoNotFoundException(id))

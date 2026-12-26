@@ -153,7 +153,8 @@ class AppModel(
         fun close() = workScope.cancel()
 
         fun startIndexing() {
-            if (indexing?.isActive == true) return
+            // A run that is done may still be returning. The next one waits for it (IndexingRunner), but is not lost.
+            if (indexing?.isActive == true && runner.progress.value.status != IndexingStatus.DONE) return
             mutableState.update { it.copy(indexingFailed = false) }
             indexing =
                 workScope.launch {
