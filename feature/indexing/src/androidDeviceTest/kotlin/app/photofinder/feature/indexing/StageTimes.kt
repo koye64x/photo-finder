@@ -14,13 +14,13 @@ import app.photofinder.core.storage.PhotoRef
 
 /**
  * Time and number of calls per stage of pipeline A, collected by wrapping its parts, so the benchmark runs the same
- * [IndexingPipeline] as the app. Not thread-safe: the pipeline works on one photo at a time.
+ * [IndexingPipeline] as the app. Photos are analyzed in parallel, so the stages add up to more than the total time.
  */
 internal class StageTimes {
     private val nanos = LinkedHashMap<String, Long>()
     private val calls = LinkedHashMap<String, Int>()
 
-    /** When each photo was finished, `System.nanoTime()`. */
+    /** When each photo was finished, `System.nanoTime()`. Only the pipeline's single writer adds to it. */
     val finishedPhotos = ArrayList<Long>()
 
     inline fun <T> measure(
@@ -35,6 +35,7 @@ internal class StageTimes {
         }
     }
 
+    @Synchronized
     fun add(
         stage: String,
         elapsed: Long,
@@ -43,8 +44,10 @@ internal class StageTimes {
         calls[stage] = count(stage) + 1
     }
 
+    @Synchronized
     fun totalMs(stage: String): Double = (nanos[stage] ?: 0L) / NANOS_PER_MS
 
+    @Synchronized
     fun count(stage: String): Int = calls[stage] ?: 0
 
     fun decoder(decoder: PhotoDecoder) =
@@ -79,12 +82,9 @@ internal class StageTimes {
 
     fun index(index: FaceIndex) =
         object : FaceIndex by index {
-            override suspend fun put(
-                photo: PhotoRef,
-                faces: List<IndexedFace>,
-            ) {
-                measure(WRITE) { index.put(photo, faces) }
-                finishedPhotos += System.nanoTime()
+            override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+                measure(WRITE) { index.putAll(photos) }
+                repeat(photos.size) { finishedPhotos += System.nanoTime() }
             }
         }
 

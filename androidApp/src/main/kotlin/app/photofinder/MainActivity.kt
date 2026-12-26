@@ -21,6 +21,7 @@ import app.photofinder.core.ml.OrtInferenceSession
 import app.photofinder.core.storage.UnsupportedFolderException
 import app.photofinder.feature.folder.FolderController
 import app.photofinder.feature.folder.SafFolders
+import app.photofinder.feature.indexing.indexingParallelism
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -115,11 +116,17 @@ private object FaceModels {
         }
 
     private fun load(context: Context): FacePipeline {
-        fun session(name: String) = OrtInferenceSession.fromBytes(context.assets.open(name).use { it.readBytes() })
+        fun session(name: String) =
+            OrtInferenceSession.fromBytes(
+                context.assets.open(name).use { it.readBytes() },
+                FacePipeline.MODEL_THREADS,
+            )
+        val runtime = Runtime.getRuntime()
         return FacePipeline.sface(
             BitmapFactoryPhotoDecoder(),
             detector = session(FacePipeline.DETECTOR_MODEL),
             embedder = session(FacePipeline.EMBEDDER_MODEL),
+            parallelism = indexingParallelism(runtime.availableProcessors(), runtime.maxMemory()),
         )
     }
 }

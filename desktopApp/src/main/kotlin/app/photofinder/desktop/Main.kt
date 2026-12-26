@@ -15,6 +15,7 @@ import app.photofinder.core.keys.SoftwareKeyWrapper
 import app.photofinder.core.ml.ImageIoPhotoDecoder
 import app.photofinder.core.ml.OrtInferenceSession
 import app.photofinder.feature.folder.FolderController
+import app.photofinder.feature.indexing.indexingParallelism
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,11 +59,14 @@ private suspend fun createModel(
         withContext(Dispatchers.IO) {
             val models = checkNotNull(System.getProperty("photofinder.models")) { "Run with ./gradlew :desktopApp:run" }
 
-            fun session(name: String) = OrtInferenceSession.fromFile(File(models, name).path)
+            fun session(name: String) =
+                OrtInferenceSession.fromFile(File(models, name).path, FacePipeline.MODEL_THREADS)
+            val runtime = Runtime.getRuntime()
             FacePipeline.sface(
                 decoder,
                 detector = session(FacePipeline.DETECTOR_MODEL),
                 embedder = session(FacePipeline.EMBEDDER_MODEL),
+                parallelism = indexingParallelism(runtime.availableProcessors(), runtime.maxMemory()),
             )
         }
     val folders = FolderController(faces.space, SoftwareKeyWrapper(), JavaSecureRandomBytes(), scope)

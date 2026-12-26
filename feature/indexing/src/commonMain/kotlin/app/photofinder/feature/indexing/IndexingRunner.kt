@@ -51,8 +51,8 @@ data class IndexingProgress(
 
 /**
  * Indexing in the foreground: runs [pipeline] batch after batch on [dispatcher] until nothing is pending, and
- * publishes [progress]. Cancel the coroutine of [run] to stop between photos, e.g. when a guest session starts;
- * a later [run] continues. Only one run at a time: a second call waits for the first.
+ * publishes [progress]. Cancel the coroutine of [run] to stop, e.g. when a guest session starts: photos being analyzed
+ * are dropped, and a later [run] continues with them. Only one run at a time: a second call waits for the first.
  */
 class IndexingRunner(
     private val pipeline: IndexingPipeline,
@@ -66,7 +66,7 @@ class IndexingRunner(
         require(batchSize > 0) { "batchSize must be positive" }
     }
 
-    /** Current progress; updated after every batch. */
+    /** Current progress; updated after every write to the index. */
     val progress: StateFlow<IndexingProgress> = mutableProgress.asStateFlow()
 
     /**
@@ -80,11 +80,14 @@ class IndexingRunner(
                 publish(IndexingStatus.RUNNING, processed, mutableProgress.value.remaining)
                 try {
                     do {
-                        val batch = pipeline.runBatch(batchSize)
-                        processed += batch.processed
-                        val done = batch.remaining == 0
-                        publish(if (done) IndexingStatus.DONE else IndexingStatus.RUNNING, processed, batch.remaining)
-                    } while (!done)
+                        val before = processed
+                        val batch =
+                            pipeline.runBatch(batchSize) {
+                                processed = before + it.processed
+                                publish(IndexingStatus.RUNNING, processed, it.remaining)
+                            }
+                    } while (batch.remaining > 0)
+                    publish(IndexingStatus.DONE, processed, 0)
                 } catch (e: CancellationException) {
                     publish(IndexingStatus.STOPPED, processed, mutableProgress.value.remaining)
                     throw e
@@ -104,7 +107,10 @@ class IndexingRunner(
     }
 
     companion object {
-        /** Photos per batch: one folder listing per batch, cancellation is checked between photos anyway. */
-        const val DEFAULT_BATCH_SIZE = 20
+        /**
+         * Photos per batch. The folder is listed once per batch, and SAF listings take time proportional to the number
+         * of photos in the folder: with small batches, indexing thousands of photos would mostly list them.
+         */
+        const val DEFAULT_BATCH_SIZE = 500
     }
 }

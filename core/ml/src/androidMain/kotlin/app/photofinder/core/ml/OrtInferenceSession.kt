@@ -45,16 +45,25 @@ class OrtInferenceSession private constructor(
                 .apply { setTelemetry(false) }
         }
 
-        /** Loads a model from a file path. */
-        fun fromFile(path: String): OrtInferenceSession =
-            OrtSession.SessionOptions().use { options ->
+        /** Loads a model from a file path. [threads] per inference; null: ONNX Runtime's default, one per core. */
+        fun fromFile(
+            path: String,
+            threads: Int? = null,
+        ): OrtInferenceSession =
+            sessionOptions(threads).use { options ->
                 OrtInferenceSession(environment.createSession(path, options))
             }
 
-        /** Loads a model from its bytes, e.g. read from the APK's assets. */
-        fun fromBytes(model: ByteArray): OrtInferenceSession =
-            OrtSession.SessionOptions().use { options ->
+        /** Loads a model from its bytes, e.g. read from the APK's assets. [threads] as in [fromFile]. */
+        fun fromBytes(
+            model: ByteArray,
+            threads: Int? = null,
+        ): OrtInferenceSession =
+            sessionOptions(threads).use { options ->
                 OrtInferenceSession(environment.createSession(model, options))
             }
+
+        private fun sessionOptions(threads: Int?) =
+            OrtSession.SessionOptions().apply { threads?.let(::setIntraOpNumThreads) }
     }
 }

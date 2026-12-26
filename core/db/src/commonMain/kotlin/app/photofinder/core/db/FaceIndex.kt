@@ -17,11 +17,18 @@ data class IndexedFace(
  * key in Android Keystore / Keychain. The app never deletes face data on its own; [clear] serves rebuilding the index.
  */
 interface FaceIndex {
-    /** Replaces all faces of [photo] (re-indexing a changed file). A photo without faces is still recorded. */
+    /** [putAll] for one photo. */
     suspend fun put(
         photo: PhotoRef,
         faces: List<IndexedFace>,
-    )
+    ) = putAll(mapOf(photo to faces))
+
+    /**
+     * Replaces all faces of every photo in [photos] (re-indexing a changed file), all of them or none. A photo without
+     * faces is still recorded. One call for several photos is much cheaper than a call for each: every call waits for
+     * the memory card once.
+     */
+    suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>)
 
     /** Indexed photos with the modification time they were indexed at. */
     suspend fun indexedPhotos(): Map<PhotoId, Long>
@@ -37,18 +44,23 @@ interface FaceIndex {
     suspend fun clear()
 }
 
+internal fun requireOwnFaces(photos: Map<PhotoRef, List<IndexedFace>>) {
+    for ((photo, faces) in photos) {
+        require(faces.all { it.photoId == photo.id }) { "All faces must belong to ${photo.id}" }
+    }
+}
+
 /** In-memory index for tests and the desktop target until the encrypted implementation exists. */
 class InMemoryFaceIndex : FaceIndex {
     private val photos = LinkedHashMap<PhotoId, Long>()
     private val faces = LinkedHashMap<PhotoId, List<IndexedFace>>()
 
-    override suspend fun put(
-        photo: PhotoRef,
-        faces: List<IndexedFace>,
-    ) {
-        require(faces.all { it.photoId == photo.id }) { "All faces must belong to ${photo.id}" }
-        photos[photo.id] = photo.lastModifiedMillis
-        this.faces[photo.id] = faces
+    override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+        requireOwnFaces(photos)
+        for ((photo, faces) in photos) {
+            this.photos[photo.id] = photo.lastModifiedMillis
+            this.faces[photo.id] = faces
+        }
     }
 
     override suspend fun indexedPhotos(): Map<PhotoId, Long> = photos.toMap()

@@ -139,7 +139,12 @@ class AppModel(
         private val workScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
         private val runner =
             IndexingRunner(
-                IndexingPipeline(folder.storage.photos, folder.index, faces.analyzer.asPhotoFaceExtractor()),
+                IndexingPipeline(
+                    folder.storage.photos,
+                    folder.index,
+                    faces.analyzer.asPhotoFaceExtractor(),
+                    faces.parallelism,
+                ),
             )
         private var indexing: Job? = null
         private var guest: Job? = null

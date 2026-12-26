@@ -36,13 +36,19 @@ class BitmapFactoryPhotoDecoder : PhotoDecoder {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 ?: throw IOException("Cannot decode image")
         try {
-            val argb = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(argb, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            val pixels = ByteArray(argb.size * RgbImage.CHANNELS)
-            for (i in argb.indices) {
-                pixels[i * RgbImage.CHANNELS] = (argb[i] shr RED_SHIFT and BYTE_MASK).toByte()
-                pixels[i * RgbImage.CHANNELS + 1] = (argb[i] shr GREEN_SHIFT and BYTE_MASK).toByte()
-                pixels[i * RgbImage.CHANNELS + 2] = (argb[i] and BYTE_MASK).toByte()
+            // Row by row: a full ARGB copy would take more of the Java heap than the result, and several photos are
+            // decoded at the same time.
+            val row = IntArray(bitmap.width)
+            val pixels = ByteArray(bitmap.width * bitmap.height * RgbImage.CHANNELS)
+            var i = 0
+            for (y in 0 until bitmap.height) {
+                bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                for (argb in row) {
+                    pixels[i] = (argb shr RED_SHIFT and BYTE_MASK).toByte()
+                    pixels[i + 1] = (argb shr GREEN_SHIFT and BYTE_MASK).toByte()
+                    pixels[i + 2] = (argb and BYTE_MASK).toByte()
+                    i += RgbImage.CHANNELS
+                }
             }
             return RgbImage(bitmap.width, bitmap.height, pixels)
         } finally {

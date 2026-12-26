@@ -81,6 +81,31 @@ class SqlFaceIndexJvmTest {
         }
 
     @Test
+    fun putAllSavesSeveralPhotosOrNone() =
+        runTest {
+            SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->
+                index.put(photo("a.jpg", 100), listOf(face("a.jpg", 1f)))
+                index.putAll(
+                    mapOf(
+                        photo("a.jpg", 200) to listOf(face("a.jpg", 2f), face("a.jpg", 3f)),
+                        photo("b.jpg", 200) to listOf(face("b.jpg", 4f)),
+                        photo("empty.jpg", 200) to emptyList(),
+                    ),
+                )
+                val indexed = mapOf("a.jpg" to 200L, "b.jpg" to 200L, "empty.jpg" to 200L).mapKeys { PhotoId(it.key) }
+                assertEquals(indexed, index.indexedPhotos())
+                assertEquals(listOf("a.jpg", "a.jpg", "b.jpg"), index.allFaces().map { it.photoId.value })
+
+                assertFailsWith<IllegalArgumentException> {
+                    index.putAll(
+                        mapOf(photo("c.jpg", 1) to emptyList(), photo("d.jpg", 1) to listOf(face("a.jpg", 1f))),
+                    )
+                }
+                assertEquals(indexed, index.indexedPhotos())
+            }
+        }
+
+    @Test
     fun rejectsFacesOfAnotherPhoto() =
         runTest {
             SqlFaceIndex.open(openFaceIndexDriver(file, key), space).use { index ->

@@ -16,10 +16,15 @@ import app.photofinder.core.storage.PhotoRef
 import app.photofinder.core.storage.StorageUnavailableException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,21 +53,25 @@ class IndexingRunnerTest {
         storage: PhotoFolder,
         extractor: PhotoFaceExtractor,
         index: InMemoryFaceIndex = InMemoryFaceIndex(),
-    ) = IndexingRunner(IndexingPipeline(storage, index, extractor), 2, StandardTestDispatcher(testScheduler))
+        parallelism: Int = 1,
+    ) = IndexingRunner(
+        IndexingPipeline(storage, index, extractor, parallelism),
+        2,
+        StandardTestDispatcher(testScheduler),
+    )
 
     @Test
-    fun indexesEveryPhotoInBatchesAndReportsProgress() =
+    fun indexesEveryPhotoAndReportsProgressWithinBatches() =
         runTest {
             val index = InMemoryFaceIndex()
-            val seen = mutableListOf<Int?>()
-            lateinit var runner: IndexingRunner
-            runner =
-                runner(FakeStorage(photos), { _, _ ->
-                    emptyList<Nothing>().also {
-                        seen +=
-                            runner.progress.value.remaining
-                    }
-                }, index)
+            // Slower than the writer, so every photo is saved before the next one is finished.
+            val runner = runner(FakeStorage(photos), { _, _ -> delay(1).let { emptyList() } }, index)
+            val seen = mutableListOf<Pair<Int, Int?>>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                runner.progress.filter { it.status == IndexingStatus.RUNNING }.collect {
+                    seen += it.processed to it.remaining
+                }
+            }
 
             assertEquals(IndexingStatus.IDLE, runner.progress.value.status)
             runner.run()
@@ -72,8 +81,8 @@ class IndexingRunnerTest {
                 runner.progress.value,
             )
             assertEquals(5, index.indexedPhotos().size)
-            // Remaining is unknown during the first batch, then counts down batch by batch.
-            assertEquals(listOf(null, null, 3, 3, 1), seen)
+            // Remaining is unknown until the folder is listed, then counts down photo by photo across batches of two.
+            assertEquals(listOf(0 to null, 0 to 5, 1 to 4, 2 to 3, 3 to 2, 4 to 1, 5 to 0), seen)
         }
 
     @Test
@@ -107,6 +116,33 @@ class IndexingRunnerTest {
                 runner.progress.value,
             )
             assertEquals(5, index.indexedPhotos().size)
+        }
+
+    @Test
+    fun cancelledParallelRunKeepsFinishedPhotosAndRedoesTheRest() =
+        runTest {
+            val index = InMemoryFaceIndex()
+            val attempts = mutableListOf<PhotoId>()
+            var block = true
+            val runner =
+                runner(FakeStorage(photos), { photo, _ ->
+                    attempts += photo.id
+                    if (block && photo.id == photos[1].id) awaitCancellation()
+                    emptyList()
+                }, index, parallelism = 2)
+
+            val job = launch { runner.run() }
+            runner.progress.first { it.processed == 1 }
+            job.cancelAndJoin()
+
+            assertEquals(IndexingStatus.STOPPED, runner.progress.value.status)
+            assertEquals(setOf(photos[0].id), index.indexedPhotos().keys)
+
+            block = false
+            runner.run()
+
+            assertEquals(5, index.indexedPhotos().size)
+            assertEquals(1, attempts.count { it == photos[0].id })
         }
 
     @Test

@@ -98,31 +98,35 @@ class SqlFaceIndex private constructor(
             }
     }
 
-    override suspend fun put(
-        photo: PhotoRef,
-        faces: List<IndexedFace>,
-    ) {
-        require(faces.all { it.photoId == photo.id }) { "All faces must belong to ${photo.id}" }
-        require(faces.all { it.embedding.dimension == space.dimension }) {
+    override suspend fun putAll(photos: Map<PhotoRef, List<IndexedFace>>) {
+        requireOwnFaces(photos)
+        require(photos.values.all { faces -> faces.all { it.embedding.dimension == space.dimension } }) {
             "Embeddings must have dimension ${space.dimension} of ${space.id}"
         }
         withContext(ioContext) {
             queries.transaction {
-                queries.upsertPhoto(photo.id.value, photo.lastModifiedMillis)
-                queries.deleteFacesOf(photo.id.value)
-                for (face in faces) {
-                    queries.insertFace(
-                        photo_id = photo.id.value,
-                        box_left = face.box.left.toDouble(),
-                        box_top = face.box.top.toDouble(),
-                        box_right = face.box.right.toDouble(),
-                        box_bottom = face.box.bottom.toDouble(),
-                        embedding = EmbeddingCodec.encode(face.embedding),
-                    )
-                }
+                for ((photo, faces) in photos) replaceFaces(photo, faces)
             }
         }
         invalidateVectors()
+    }
+
+    private fun replaceFaces(
+        photo: PhotoRef,
+        faces: List<IndexedFace>,
+    ) {
+        queries.upsertPhoto(photo.id.value, photo.lastModifiedMillis)
+        queries.deleteFacesOf(photo.id.value)
+        for (face in faces) {
+            queries.insertFace(
+                photo_id = photo.id.value,
+                box_left = face.box.left.toDouble(),
+                box_top = face.box.top.toDouble(),
+                box_right = face.box.right.toDouble(),
+                box_bottom = face.box.bottom.toDouble(),
+                embedding = EmbeddingCodec.encode(face.embedding),
+            )
+        }
     }
 
     override suspend fun indexedPhotos(): Map<PhotoId, Long> =
@@ -143,8 +147,8 @@ class SqlFaceIndex private constructor(
         }
 
     /**
-     * Loaded from the file on the first call and kept in memory until the next [put] or [clear], so repeated searches
-     * in a session do not read and decrypt the index again. Dropped by [close].
+     * Loaded from the file on the first call and kept in memory until the next [putAll] or [clear], so repeated
+     * searches in a session do not read and decrypt the index again. Dropped by [close].
      */
     override suspend fun faceVectors(): FaceVectors =
         vectorsLock.withLock {

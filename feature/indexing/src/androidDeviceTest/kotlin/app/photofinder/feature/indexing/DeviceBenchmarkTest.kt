@@ -77,15 +77,31 @@ class DeviceBenchmarkTest {
         report.line("- ${device.describe()}")
         if (device.debuggable) report.line("- Debuggable build: common Kotlin code runs slower than in a release build")
 
+        val comparison = arguments.getString("benchmarkParallelism")
+        if (comparison != null) {
+            val values = comparison.split(',').map { it.trim().toInt() }
+            val limit = intArgument("benchmarkPhotos", ALL_PHOTOS)
+            OrtInferenceSession.fromBytes(resource(YUNET_MODEL), MODEL_THREADS).use { yunet ->
+                OrtInferenceSession.fromBytes(resource(SFACE_MODEL), MODEL_THREADS).use { sface ->
+                    ParallelismBenchmark(report, device, search, yunet, sface).run(folder, values, limit)
+                }
+            }
+            return
+        }
+
         // SFace first: peak memory only grows, so the larger model must not hide it.
         indexFolder(folder, EmbedderSpec.SFACE, intArgument("benchmarkPhotos", ALL_PHOTOS)) {
-            OrtInferenceSession.fromBytes(resource(SFACE_MODEL))
+            OrtInferenceSession.fromBytes(resource(SFACE_MODEL), MODEL_THREADS)
         }
         val auraFace = File(AURAFACE_PATH)
         if (auraFace.canRead()) {
             val photos = intArgument("benchmarkAuraFacePhotos", AURAFACE_PHOTOS)
             // From the file: the model is larger than the Java heap.
-            indexFolder(folder, EmbedderSpec.AURAFACE, photos) { OrtInferenceSession.fromFile(AURAFACE_PATH) }
+            indexFolder(
+                folder,
+                EmbedderSpec.AURAFACE,
+                photos,
+            ) { OrtInferenceSession.fromFile(AURAFACE_PATH, MODEL_THREADS) }
         } else {
             report.line()
             report.line("AuraFace skipped: no $AURAFACE_PATH")
@@ -103,7 +119,7 @@ class DeviceBenchmarkTest {
         limit: Int,
         openModel: () -> OrtInferenceSession,
     ) {
-        OrtInferenceSession.fromBytes(resource(YUNET_MODEL)).use { yunet ->
+        OrtInferenceSession.fromBytes(resource(YUNET_MODEL), MODEL_THREADS).use { yunet ->
             openModel().use { session ->
                 report.section("Indexing, ${spec.name}")
                 val times = StageTimes()
@@ -134,10 +150,8 @@ class DeviceBenchmarkTest {
         limit: Int,
     ) {
         val extractor = analyzer.asPhotoFaceExtractor()
-        val pipeline =
-            IndexingPipeline(times.folder(folder, limit), times.index(index)) { photo, bytes ->
-                times.measure(ANALYZE) { extractor.extract(photo, bytes) }
-            }
+        val timed = PhotoFaceExtractor { photo, bytes -> times.measure(ANALYZE) { extractor.extract(photo, bytes) } }
+        val pipeline = IndexingPipeline(times.folder(folder, limit), times.index(index), timed, defaultParallelism())
         val runner = IndexingRunner(pipeline)
         val heatBefore = device.heat()
         val start = System.nanoTime()
@@ -150,11 +164,13 @@ class DeviceBenchmarkTest {
         assertTrue(photos > 0, "No photos indexed, ${progress.failed} failed")
         val faces = times.count(StageTimes.EMBED)
         report.line("- $photos photos, $faces faces, ${progress.failed} failed; total %.0f s".fmt(totalMs / MS_PER_S))
-        report.line("- **%.0f ms per photo**".fmt(totalMs / photos))
+        report.line("- **%.0f ms per photo**, ${defaultParallelism()} photos at once".fmt(totalMs / photos))
         report.line(
             "- First and last tenth of the run: %s ms per photo".format(firstAndLastTenth(start, times.finishedPhotos)),
         )
         report.line("- Heat before: $heatBefore; after: ${device.heat()}")
+        report.line()
+        report.line("Photos overlap, so the stages add up to more than the total.")
         report.line()
         report.line("| stage | calls | ms per call | ms per photo |")
         report.line("| --- | --- | --- | --- |")
@@ -231,6 +247,9 @@ class DeviceBenchmarkTest {
         const val ALL_PHOTOS = Int.MAX_VALUE
         const val AURAFACE_PHOTOS = 200
         const val MS_PER_S = 1000.0
+
+        // FacePipeline.MODEL_THREADS of :composeApp.
+        const val MODEL_THREADS = 1
 
         // Defaults of ViewerSession and CameraXFrameSource; feature modules do not depend on each other.
         const val SESSION_FRAMES = 5
