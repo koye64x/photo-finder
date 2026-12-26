@@ -31,9 +31,10 @@ check() {
     local description="$1" pattern="$2"
     shift 2
     local hits
+    # Lines with tools:node="remove" strip what a dependency adds; --merged checks that it worked.
     hits=$(grep -rnE "$pattern" "$@" \
         --include='*.kt' --include='*.kts' --include='*.toml' --include='*.xml' --include='*.swift' \
-        --exclude-dir=build --exclude-dir=.gradle 2>/dev/null || true)
+        --exclude-dir=build --exclude-dir=.gradle 2>/dev/null | grep -v 'tools:node="remove"' || true)
     if [[ -n "$hits" ]]; then
         report "$description" "$hits"
     fi
@@ -42,7 +43,7 @@ check() {
 SRC=(core feature composeApp androidApp desktopApp gradle)
 APP_MANIFEST=androidApp/src/main/AndroidManifest.xml
 
-TELEMETRY='firebase|crashlytics|com\.google\.android\.gms|sentry|appcenter|amplitude|mixpanel|segment\.analytics'
+TELEMETRY='firebase|crashlytics|com\.google\.android\.gms|sentry|appcenter|amplitude|mixpanel|onnxruntime\.Telemetry|segment\.analytics'
 MEDIA_PERMISSIONS='permission\.(READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|READ_CONTACTS)'
 # Rule 1: no network at all until the local Ktor share server exists.
 # Remove this pattern in the same PR that adds the share server, and only then.

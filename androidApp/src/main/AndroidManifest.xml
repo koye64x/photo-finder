@@ -19,6 +19,14 @@
         android:required="false" />
 
     <!--
+      onnxruntime-android ships a telemetry HTTP client: these permissions and the provider below that starts it.
+      Nothing may leave the device (AGENTS.md, rule 1). INTERNET comes back with the local QR server; the provider never.
+      Lint does not see the class (MissingClass): it comes with an implementation dependency of :core:ml.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <!--
       Face data must never leave the device through backups (AGENTS.md, rule 3):
       allowBackup/fullBackupContent cover Android 11 and lower,
       dataExtractionRules covers cloud backup and device-to-device transfer on Android 12+.
@@ -39,5 +47,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:ignore="MissingClass" tools:node="remove" />
     </application>
 </manifest>

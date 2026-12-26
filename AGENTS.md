@@ -135,4 +135,5 @@ bash scripts/check-forbidden.sh         # проверка запрещённы�
 
 - По KMP и Compose Multiplatform для iOS мало примеров, поэтому агенты чаще ошибаются в Gradle-конфигурации и `expect/actual`. Перед правкой Gradle посмотри на `build-logic/convention` и существующие модули и повторяй их паттерн.
 - AGP 9: KMP-библиотеки используют плагин `com.android.kotlin.multiplatform.library` (блок `kotlin { android { } }`), а не `com.android.library`. Android-приложение — отдельный модуль `:androidApp`, а не `composeApp`.
+- `onnxruntime-android` приносит в манифест HTTP-клиент телеметрии (`TelemetryInitializer`) и разрешения `INTERNET`, `ACCESS_NETWORK_STATE`. `:androidApp` удаляет их через `tools:node="remove"`; после обновления ORT проверь итоговый манифест: `scripts/check-forbidden.sh --merged`.
 - `material3` (1.9.0) выпускается отдельно от Compose MP (1.12.2), поэтому при сборке iOS-метаданных бывают предупреждения `KLIB loader: The same 'unique_name=...'`. Они не мешают сборке.
