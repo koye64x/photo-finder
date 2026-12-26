@@ -1,28 +1,19 @@
 package app.photofinder.core.storage
 
-import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.database.Cursor
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 
@@ -52,6 +43,8 @@ class SafPhotoFolder(
     @Volatile
     private var documentIds: Map<String, String> = emptyMap()
 
+    private val openFiles = OpenFiles()
+
     /**
      * Name of this folder's key ([folderKeyName]): the same folder path on two cards gets two keys. Known without
      * touching the card, so it is there while the card is out.
@@ -78,31 +71,10 @@ class SafPhotoFolder(
     override suspend fun isAvailable(): Boolean = withContext(ioContext) { rootExists() }
 
     override val availability: Flow<Boolean> =
-        callbackFlow {
-            val receiver =
-                object : BroadcastReceiver() {
-                    override fun onReceive(
-                        context: Context,
-                        intent: Intent,
-                    ) {
-                        if (intent.data?.lastPathSegment != volumeUuid) return
-                        // Eject comes before the unmount, while the folder is still readable: report it at once. The
-                        // system kills processes that still hold files on the volume when it unmounts.
-                        if (intent.action ==
-                            Intent.ACTION_MEDIA_MOUNTED
-                        ) {
-                            launch { send(rootExists()) }
-                        } else {
-                            trySend(false)
-                        }
-                    }
-                }
-            appContext.registerMediaReceiver(receiver)
-            send(rootExists())
-            awaitClose { appContext.unregisterReceiver(receiver) }
-        }.conflate()
-            .distinctUntilChanged()
-            .flowOn(ioContext)
+        storageAvailability(appContext.storageEvents(volumeUuid, onEject = openFiles::closeAll), ioContext) {
+            // Right after an insert the photos and the app's folder may not become ready at the same time.
+            rootExists() && isDataDirReady { dataDir }
+        }
 
     override suspend fun listPhotos(): List<PhotoRef> =
         withContext(ioContext) {
@@ -120,10 +92,10 @@ class SafPhotoFolder(
         withContext(ioContext) {
             if (isServiceFileName(id.value)) throw PhotoNotFoundException(id)
             documentIds[id.value]?.let { cached ->
-                resolver.readOrNull(documentUri(cached))?.let { return@withContext it }
+                openFiles.readOrNull(resolver, documentUri(cached), ::rootExists)?.let { return@withContext it }
             }
             val document = children().firstOrNull { it.name == id.value } ?: throw PhotoNotFoundException(id)
-            resolver.readOrNull(documentUri(document.id))
+            openFiles.readOrNull(resolver, documentUri(document.id), ::rootExists)
                 ?: throw if (rootExists()) PhotoNotFoundException(id) else unavailable(null)
         }
 
@@ -213,17 +185,35 @@ class SafPhotoFolder(
 /**
  * Bytes of the document, or null if it cannot be opened. ExternalStorageProvider reports a deleted file and a missing
  * volume alike (`FileNotFoundException`, or `IllegalArgumentException` from its tree check), so the caller tells
- * them apart by listing the folder.
+ * them apart by listing the folder. Throws [StorageUnavailableException] if the card goes while reading.
  */
-private fun ContentResolver.readOrNull(uri: Uri): ByteArray? =
+private fun OpenFiles.readOrNull(
+    resolver: ContentResolver,
+    uri: Uri,
+    folderExists: () -> Boolean,
+): ByteArray? =
     try {
-        openInputStream(uri)?.use { it.readBytes() }
+        read({ resolver.openInputStream(uri) }) { it.readBytes() }
     } catch (_: FileNotFoundException) {
         null
     } catch (_: IllegalArgumentException) {
         null
     } catch (_: SecurityException) {
         null
+    } catch (e: IOException) {
+        // A card pulled out without an eject fails reads before the system announces that it is gone.
+        throw if (folderExists()) e else StorageUnavailableException("Photo folder is not available", e)
+    }
+
+/** A folder that can have no data dir at all is ready too: opening it reports why it cannot be used. */
+private fun isDataDirReady(dataDir: () -> File): Boolean =
+    try {
+        dataDir()
+        true
+    } catch (_: StorageUnavailableException) {
+        false
+    } catch (_: UnsupportedFolderException) {
+        true
     }
 
 private class Child(
@@ -252,27 +242,4 @@ private fun Cursor.toChildren(): List<Child> {
             )
     }
     return result
-}
-
-private val MEDIA_ACTIONS =
-    listOf(
-        Intent.ACTION_MEDIA_MOUNTED,
-        Intent.ACTION_MEDIA_EJECT,
-        Intent.ACTION_MEDIA_UNMOUNTED,
-        Intent.ACTION_MEDIA_REMOVED,
-        Intent.ACTION_MEDIA_BAD_REMOVAL,
-    )
-
-private fun Context.registerMediaReceiver(receiver: BroadcastReceiver) {
-    val filter =
-        IntentFilter().apply {
-            MEDIA_ACTIONS.forEach(::addAction)
-            addDataScheme("file")
-        }
-    // System broadcasts still reach a not-exported receiver.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-    } else {
-        registerReceiver(receiver, filter)
-    }
 }

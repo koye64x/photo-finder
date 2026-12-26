@@ -5,7 +5,9 @@ import android.os.Environment
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -18,10 +20,12 @@ import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** Runs against a real folder on a removable volume, picked through the system picker (see [SafTestVolume]). */
@@ -184,9 +188,49 @@ class SafPhotoFolderTest {
             }
         }
 
+    /**
+     * A file still open at the unmount gets the process killed, so this test crashes if the eject does not close it.
+     * Reads run back to back, so one is in progress whenever the eject comes.
+     */
+    @Test
+    fun ejectStopsReadsInProgress() =
+        runBlocking {
+            volume!!.writeFile(tree, "big.jpg", "image/jpeg", ByteArray(BIG_FILE_BYTES))
+            storage.listPhotos()
+            val values = Channel<Boolean>(Channel.UNLIMITED)
+            val collector = launch(Dispatchers.Default) { storage.availability.collect { values.send(it) } }
+            try {
+                assertTrue(withTimeout(TIMEOUT_MS) { values.receive() })
+                val reads = AtomicInteger()
+                val failure =
+                    async(Dispatchers.Default) {
+                        runCatching {
+                            while (true) {
+                                storage.readPhoto(PhotoId("big.jpg"))
+                                reads.incrementAndGet()
+                            }
+                        }.exceptionOrNull()
+                    }
+                withTimeout(TIMEOUT_MS) { while (reads.get() == 0) delay(POLL_MS) }
+
+                volume!!.unmount()
+
+                assertFalse(withTimeout(TIMEOUT_MS) { values.receive() })
+                assertIs<StorageUnavailableException>(withTimeout(TIMEOUT_MS) { failure.await() })
+
+                volume!!.mount()
+                assertTrue(withTimeout(TIMEOUT_MS) { values.receive() })
+                assertEquals(BIG_FILE_BYTES, storage.readPhoto(PhotoId("big.jpg")).size)
+            } finally {
+                collector.cancel()
+            }
+        }
+
     companion object {
         private const val FOLDER = "photofinder-saf-test"
         private const val TIMEOUT_MS = 20_000L
+        private const val POLL_MS = 10L
+        private const val BIG_FILE_BYTES = 30_000_000
 
         private var volume: SafTestVolume? = null
         private lateinit var tree: Uri

@@ -31,6 +31,7 @@ interface PhotoFolder {
      * Current availability, then every change (storage ejected, inserted again). On `false` the app must stop working
      * with the folder at once: close the index and every open photo, stop indexing and the session. Android kills a
      * process that still holds files on a volume being unmounted; `false` arrives on eject, before the unmount.
+     * A busy collector never misses a `false`, even if the storage is back by then: files opened before are invalid.
      */
     val availability: Flow<Boolean>
 

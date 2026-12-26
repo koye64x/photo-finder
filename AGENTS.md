@@ -35,7 +35,7 @@
                    androidMain: OrtInferenceSession, BitmapFactoryPhotoDecoder; fixtures/ — эталон совпадения JVM и Android
 :core:storage      PhotoFolder, PhotoId, PhotoRef — папка с фото на носителе; ContentFingerprint, readUnchangedPhoto —
                    чтение фото для гостя (экран, печать, QR) со сверкой с индексом; androidMain: SafPhotoFolder (фото
-                   через SAF, dataDir на той же карте, сигнал извлечения), FolderGrants (доступ между запусками)
+                   через SAF, dataDir на той же карте, сигнал извлечения: логика в storageAvailability, OpenFiles), FolderGrants (доступ между запусками)
 :core:camera       FrameSource, CameraFrame, uprightRgbFrame (RGBA → RGB с поворотом), ListFrameSource (fake);
                    androidMain: CameraXFrameSource (ImageAnalysis, фронтальная камера)
 :core:db           FaceIndex, IndexedFace, FaceVectors (снимок для поиска), InMemoryFaceIndex, SqlFaceIndex (SQLDelight, схема FaceIndex.sq;
