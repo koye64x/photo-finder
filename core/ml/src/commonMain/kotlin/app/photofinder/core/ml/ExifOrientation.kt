@@ -113,25 +113,31 @@ fun RgbImage.applyExifOrientation(orientation: Int): RgbImage {
     val transposed = orientation >= 5
     val outW = if (transposed) height else width
     val outH = if (transposed) width else height
-    val out = ByteArray(pixels.size)
+    val lastX = width - 1
+    val lastRow = (height - 1) * width
+    // Source pixel of the output's first pixel, then the steps to the next pixel right and down in the output.
+    val (start, right, down) =
+        when (orientation) {
+            2 -> Triple(lastX, -1, width)
+            3 -> Triple(lastRow + lastX, -1, -width)
+            4 -> Triple(lastRow, 1, -width)
+            5 -> Triple(0, width, 1)
+            6 -> Triple(lastRow, -width, 1)
+            7 -> Triple(lastRow + lastX, -width, -1)
+            else -> Triple(lastX, width, -1)
+        }
+    val source = pixels
+    val step = right * RgbImage.CHANNELS
+    val out = ByteArray(source.size)
+    var target = 0
     for (y in 0 until outH) {
+        var i = (start + y * down) * RgbImage.CHANNELS
         for (x in 0 until outW) {
-            val (sx, sy) =
-                when (orientation) {
-                    2 -> width - 1 - x to y
-                    3 -> width - 1 - x to height - 1 - y
-                    4 -> x to height - 1 - y
-                    5 -> y to x
-                    6 -> y to height - 1 - x
-                    7 -> width - 1 - y to height - 1 - x
-                    else -> width - 1 - y to x
-                }
-            pixels.copyInto(
-                out,
-                (y * outW + x) * RgbImage.CHANNELS,
-                (sy * width + sx) * RgbImage.CHANNELS,
-                (sy * width + sx + 1) * RgbImage.CHANNELS,
-            )
+            out[target] = source[i]
+            out[target + 1] = source[i + 1]
+            out[target + 2] = source[i + 2]
+            target += RgbImage.CHANNELS
+            i += step
         }
     }
     return RgbImage(outW, outH, out)

@@ -58,86 +58,108 @@ fun RgbImage.resize(
 private fun RgbImage.boxShrink(factor: Int): RgbImage {
     val w = width / factor
     val h = height / factor
-    val out = ByteArray(w * h * RgbImage.CHANNELS)
+    val area = factor * factor
+    val sums = IntArray(w * RgbImage.CHANNELS)
+    val out = ByteArray(h * sums.size)
     for (y in 0 until h) {
-        for (x in 0 until w) {
-            for (ch in 0 until RgbImage.CHANNELS) {
-                out[(y * w + x) * RgbImage.CHANNELS + ch] = blockAverage(x * factor, y * factor, factor, ch).toByte()
-            }
-        }
+        sums.fill(0)
+        for (row in y * factor until (y + 1) * factor) addRowToBlocks(row, factor, sums)
+        val target = y * sums.size
+        for (i in sums.indices) out[target + i] = (sums[i] / area).toByte()
     }
     return RgbImage(w, h, out)
 }
 
-private fun RgbImage.blockAverage(
-    left: Int,
-    top: Int,
-    size: Int,
-    ch: Int,
-): Int {
-    var sum = 0
-    for (y in top until top + size) {
-        for (x in left until left + size) {
-            sum += pixels[(y * width + x) * RgbImage.CHANNELS + ch].toInt() and MAX_CHANNEL
+/** Adds each run of [factor] pixels of the [row] to its block's channel [sums]. */
+private fun RgbImage.addRowToBlocks(
+    row: Int,
+    factor: Int,
+    sums: IntArray,
+) {
+    val source = pixels
+    var i = row * width * RgbImage.CHANNELS
+    for (block in sums.indices step RgbImage.CHANNELS) {
+        val end = i + factor * RgbImage.CHANNELS
+        while (i < end) {
+            sums[block] += source[i].toInt() and MAX_CHANNEL
+            sums[block + 1] += source[i + 1].toInt() and MAX_CHANNEL
+            sums[block + 2] += source[i + 2].toInt() and MAX_CHANNEL
+            i += RgbImage.CHANNELS
         }
     }
-    return sum / (size * size)
 }
 
 private fun RgbImage.resizeBilinear(
     newWidth: Int,
     newHeight: Int,
 ): RgbImage {
+    val source = pixels
+    val columns = AxisSamples(width, newWidth, RgbImage.CHANNELS)
+    val rows = AxisSamples(height, newHeight, width * RgbImage.CHANNELS)
     val out = ByteArray(newWidth * newHeight * RgbImage.CHANNELS)
-    val sx = width.toFloat() / newWidth
-    val sy = height.toFloat() / newHeight
+    var target = 0
     for (y in 0 until newHeight) {
-        // Pixel-center alignment, as in OpenCV INTER_LINEAR.
-        val fy = ((y + 0.5f) * sy - 0.5f).coerceIn(0f, (height - 1).toFloat())
+        val row = rows.offset[y]
+        val down = rows.next[y]
+        val wy = rows.weight[y]
         for (x in 0 until newWidth) {
-            val fx = ((x + 0.5f) * sx - 0.5f).coerceIn(0f, (width - 1).toFloat())
-            writeBilinear(fx, fy, out, (y * newWidth + x) * RgbImage.CHANNELS, clampToEdge = true)
+            val i = row + columns.offset[x]
+            val right = columns.next[x]
+            val wx = columns.weight[x]
+            out[target] = source.bilinear(i, right, down, wx, wy)
+            out[target + 1] = source.bilinear(i + 1, right, down, wx, wy)
+            out[target + 2] = source.bilinear(i + 2, right, down, wx, wy)
+            target += RgbImage.CHANNELS
         }
     }
     return RgbImage(newWidth, newHeight, out)
 }
 
 /**
- * Samples the pixel at fractional source coordinates into [out]. Outside the image the result is black
- * (OpenCV BORDER_CONSTANT) unless [clampToEdge] is set.
+ * Where the pixels of a resized row (or column) come from: byte [offset] of the source pixel, distance to the [next]
+ * one (0 at the edge) and its [weight]. [stride] is the distance in bytes between neighbours along this axis.
  */
-private fun RgbImage.writeBilinear(
-    fx: Float,
-    fy: Float,
-    out: ByteArray,
-    offset: Int,
-    clampToEdge: Boolean,
+private class AxisSamples(
+    sourceSize: Int,
+    targetSize: Int,
+    stride: Int,
 ) {
-    val x0 = floor(fx).toInt()
-    val y0 = floor(fy).toInt()
-    val wx = fx - x0
-    val wy = fy - y0
-    for (ch in 0 until RgbImage.CHANNELS) {
-        val v00 = channelAt(x0, y0, ch, clampToEdge)
-        val v10 = channelAt(x0 + 1, y0, ch, clampToEdge)
-        val v01 = channelAt(x0, y0 + 1, ch, clampToEdge)
-        val v11 = channelAt(x0 + 1, y0 + 1, ch, clampToEdge)
-        val top = v00 + (v10 - v00) * wx
-        val bottom = v01 + (v11 - v01) * wx
-        out[offset + ch] = (top + (bottom - top) * wy).roundToInt().coerceIn(0, MAX_CHANNEL).toByte()
+    val offset = IntArray(targetSize)
+    val next = IntArray(targetSize)
+    val weight = FloatArray(targetSize)
+
+    init {
+        val scale = sourceSize.toFloat() / targetSize
+        val last = sourceSize - 1
+        for (i in 0 until targetSize) {
+            // Pixel-center alignment, as in OpenCV INTER_LINEAR.
+            val position = ((i + 0.5f) * scale - 0.5f).coerceIn(0f, last.toFloat())
+            val index = position.toInt()
+            offset[i] = index * stride
+            next[i] = if (index < last) stride else 0
+            weight[i] = position - index
+        }
     }
 }
 
-private fun RgbImage.channelAt(
-    x: Int,
-    y: Int,
-    ch: Int,
-    clampToEdge: Boolean,
-): Float {
-    if (!clampToEdge && (x !in 0 until width || y !in 0 until height)) return 0f
-    val cx = x.coerceIn(0, width - 1)
-    val cy = y.coerceIn(0, height - 1)
-    return (pixels[(cy * width + cx) * RgbImage.CHANNELS + ch].toInt() and MAX_CHANNEL).toFloat()
+/**
+ * One channel between four neighbouring pixels: byte index [i], the pixels [right] and [down] from it, and weights in
+ * 0..1. The result cannot leave the range of the four values, so it needs no clamping.
+ */
+private fun ByteArray.bilinear(
+    i: Int,
+    right: Int,
+    down: Int,
+    wx: Float,
+    wy: Float,
+): Byte {
+    val v00 = (this[i].toInt() and MAX_CHANNEL).toFloat()
+    val v10 = (this[i + right].toInt() and MAX_CHANNEL).toFloat()
+    val v01 = (this[i + down].toInt() and MAX_CHANNEL).toFloat()
+    val v11 = (this[i + down + right].toInt() and MAX_CHANNEL).toFloat()
+    val top = v00 + (v10 - v00) * wx
+    val bottom = v01 + (v11 - v01) * wx
+    return (top + (bottom - top) * wy).roundToInt().toByte()
 }
 
 /**
@@ -150,14 +172,67 @@ fun RgbImage.warpAffine(
     outHeight: Int,
 ): RgbImage {
     val inverse = transform.inverse()
+    val source = pixels
+    val down = width * RgbImage.CHANNELS
+    val lastX = (width - 1).toFloat()
+    val lastY = (height - 1).toFloat()
     val out = ByteArray(outWidth * outHeight * RgbImage.CHANNELS)
+    var target = 0
     for (y in 0 until outHeight) {
+        // The same order of operations as in AffineTransform.apply, otherwise rounding differs.
+        val rowX = inverse.b * y
+        val rowY = inverse.e * y
         for (x in 0 until outWidth) {
-            val src = inverse.apply(Point(x.toFloat(), y.toFloat()))
-            writeBilinear(src.x, src.y, out, (y * outWidth + x) * RgbImage.CHANNELS, clampToEdge = false)
+            val fx = inverse.a * x + rowX + inverse.c
+            val fy = inverse.d * x + rowY + inverse.f
+            val inside = fx >= 0f && fx < lastX && fy >= 0f && fy < lastY
+            if (inside) {
+                val x0 = fx.toInt()
+                val y0 = fy.toInt()
+                val i = y0 * down + x0 * RgbImage.CHANNELS
+                val wx = fx - x0
+                val wy = fy - y0
+                out[target] = source.bilinear(i, RgbImage.CHANNELS, down, wx, wy)
+                out[target + 1] = source.bilinear(i + 1, RgbImage.CHANNELS, down, wx, wy)
+                out[target + 2] = source.bilinear(i + 2, RgbImage.CHANNELS, down, wx, wy)
+            } else {
+                writeAtEdge(fx, fy, out, target)
+            }
+            target += RgbImage.CHANNELS
         }
     }
     return RgbImage(outWidth, outHeight, out)
+}
+
+/** Samples a pixel on or outside the image edge into [out]; outside is black (OpenCV BORDER_CONSTANT). */
+private fun RgbImage.writeAtEdge(
+    fx: Float,
+    fy: Float,
+    out: ByteArray,
+    offset: Int,
+) {
+    val x0 = floor(fx).toInt()
+    val y0 = floor(fy).toInt()
+    val wx = fx - x0
+    val wy = fy - y0
+    for (ch in 0 until RgbImage.CHANNELS) {
+        val v00 = channelOrBlack(x0, y0, ch)
+        val v10 = channelOrBlack(x0 + 1, y0, ch)
+        val v01 = channelOrBlack(x0, y0 + 1, ch)
+        val v11 = channelOrBlack(x0 + 1, y0 + 1, ch)
+        val top = v00 + (v10 - v00) * wx
+        val bottom = v01 + (v11 - v01) * wx
+        out[offset + ch] = (top + (bottom - top) * wy).roundToInt().coerceIn(0, MAX_CHANNEL).toByte()
+    }
+}
+
+private fun RgbImage.channelOrBlack(
+    x: Int,
+    y: Int,
+    ch: Int,
+): Float {
+    if (x !in 0 until width || y !in 0 until height) return 0f
+    return (pixels[(y * width + x) * RgbImage.CHANNELS + ch].toInt() and MAX_CHANNEL).toFloat()
 }
 
 /** Result of [letterbox]: the square model input and the factor from original to input coordinates. */
@@ -192,14 +267,19 @@ fun RgbImage.toChw(
     std: Float,
 ): FloatArray {
     require(std != 0f) { "std must not be zero" }
+    // A channel has only 256 values: normalize each of them once.
+    val normalized = FloatArray(MAX_CHANNEL + 1) { (it.toFloat() - mean) / std }
+    val source = pixels
     val plane = width * height
+    val red = if (order == ChannelOrder.RGB) 0 else 2 * plane
+    val blue = 2 * plane - red
     val out = FloatArray(plane * RgbImage.CHANNELS)
-    for (i in 0 until plane) {
-        for (ch in 0 until RgbImage.CHANNELS) {
-            val target = if (order == ChannelOrder.RGB) ch else RgbImage.CHANNELS - 1 - ch
-            val value = (pixels[i * RgbImage.CHANNELS + ch].toInt() and MAX_CHANNEL).toFloat()
-            out[target * plane + i] = (value - mean) / std
-        }
+    var i = 0
+    for (p in 0 until plane) {
+        out[red + p] = normalized[source[i].toInt() and MAX_CHANNEL]
+        out[plane + p] = normalized[source[i + 1].toInt() and MAX_CHANNEL]
+        out[blue + p] = normalized[source[i + 2].toInt() and MAX_CHANNEL]
+        i += RgbImage.CHANNELS
     }
     return out
 }
