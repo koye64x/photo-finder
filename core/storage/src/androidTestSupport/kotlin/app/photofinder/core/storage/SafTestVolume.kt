@@ -38,9 +38,14 @@ class SafTestVolume private constructor(
     fun pickNewFolder(name: String): Uri {
         shell("rm -rf /storage/$uuid/$name")
         shell("mkdir -p /storage/$uuid/$name")
+        return pickFolder(name)
+    }
+
+    /** Picks the existing folder [path] (relative to the volume root) in the system picker without changing it. */
+    fun pickFolder(path: String): Uri {
         FolderPickerActivity.result = null
         FolderPickerActivity.done = CountDownLatch(1)
-        val initial = DocumentsContract.buildDocumentUri(AUTHORITY, "$uuid:$name")
+        val initial = DocumentsContract.buildDocumentUri(AUTHORITY, "$uuid:$path")
         context.startActivity(
             Intent(context, FolderPickerActivity::class.java)
                 .putExtra(FolderPickerActivity.EXTRA_INITIAL, initial.toString())
@@ -50,7 +55,11 @@ class SafTestVolume private constructor(
         clickWhenShown(device, USE_FOLDER)
         clickWhenShown(device, ALLOW)
         check(FolderPickerActivity.done.await(UI_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "No picker result" }
-        return checkNotNull(FolderPickerActivity.result) { "Picker was cancelled" }
+        val tree = checkNotNull(FolderPickerActivity.result) { "Picker was cancelled" }
+        // For a missing folder the picker opens another one.
+        val picked = DocumentsContract.getTreeDocumentId(tree)
+        check(picked == "$uuid:$path") { "Picked $picked instead of $uuid:$path: does the folder exist?" }
+        return tree
     }
 
     private fun clickWhenShown(
@@ -129,8 +138,10 @@ class SafTestVolume private constructor(
     companion object {
         private const val AUTHORITY = "com.android.externalstorage.documents"
         private const val UI_TIMEOUT_MS = 10_000L
-        private val USE_FOLDER = Pattern.compile("(?i)use this folder")
-        private val ALLOW = Pattern.compile("(?i)allow")
+
+        // English and Russian system languages.
+        private val USE_FOLDER = Pattern.compile("(?iu)use this folder|использовать эту папку")
+        private val ALLOW = Pattern.compile("(?iu)allow|разрешить")
 
         fun find(context: Context): SafTestVolume? {
             val volume =

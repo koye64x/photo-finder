@@ -102,6 +102,8 @@ bash scripts/check-forbidden.sh         # проверка запрещённы�
 
 **Эмулятор.** Тесты SAF и индекса на носителе (`SafPhotoFolderTest`, `FaceIndexOnSafStorageTest`) требуют съёмный том, иначе пропускаются. На эмуляторе он создаётся так: `adb shell sm set-virtual-disk true`, затем `adb shell sm partition <диск из sm list-disks> public`. Тесты сами выбирают папку в системном пикере (UiAutomator) и отключают/подключают том (`sm unmount/mount`).
 
+**Замеры на планшете.** `DeviceBenchmarkTest` (`:feature:indexing`) запускается только с аргументом `benchmarkFolder`, см. [docs/device-benchmark.md](docs/device-benchmark.md).
+
 **Android SDK.** Без SDK (нет `ANDROID_HOME` / `sdk.dir` в `local.properties`) сборка выводит предупреждение, отключает Android-таргеты и не подключает `:androidApp`. JVM-часть при этом собирается и тестируется. Android-сборку проверяет CI. Если меняешь Android-код без локального SDK, прямо скажи, что он не проверен.
 
 **JDK.** Gradle-демон и тесты запускаются на Eclipse Temurin 21: это задано в `gradle/gradle-daemon-jvm.properties`, Gradle находит JDK сам (в том числе в `~/.jdks`). Причина: ONNX Runtime требует `msvcp140.dll` версии 14.40 и выше, а Oracle JDK 17/21 кладут в `bin` свою версию 14.36, и JVM падает с `EXCEPTION_ACCESS_VIOLATION` в `msvcp140.dll` (тесты `OnnxModelsTest`, `AccuracyTest`). В Temurin 21.0.13 — версия 14.40. Если Gradle пишет, что не нашёл подходящий JDK, установи Temurin 21 (например, zip в `~/.jdks`). На Linux и macOS (CI) проблемы с DLL нет.

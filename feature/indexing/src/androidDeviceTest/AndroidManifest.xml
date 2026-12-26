@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- DeviceBenchmarkTest reads real photos: no ONNX Runtime telemetry here either (see androidApp's manifest). -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <application>
+        <!-- Test-only host for the system folder picker (see SafTestVolume). -->
+        <activity
+            android:name="app.photofinder.core.storage.FolderPickerActivity"
+            android:exported="false" />
+        <activity
+            android:name="app.photofinder.feature.indexing.KeepScreenOnActivity"
+            android:exported="false" />
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:ignore="MissingClass" tools:node="remove" />
+    </application>
+</manifest>
