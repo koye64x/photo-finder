@@ -14,7 +14,7 @@
 
 ## Статус
 
-Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с адаптерами ONNX Runtime (JVM и Android) и декодерами фото (ImageIO на JVM, `BitmapFactory` на Android). Тест точности написан, но эталонного набора ещё нет. Есть ключи папок (Android Keystore), зашифрованный индекс лиц на SQLDelight + SQLCipher (Android и JVM, iOS-драйвера пока нет) и SAF-адаптер папки с фото (`SafPhotoFolder`), открытие папки (`:feature:folder`), индексация в переднем плане и CameraX-адаптер фронтальной камеры (`CameraXFrameSource`), сессия одного смотрящего (`ViewerSession`). Остальные платформенные адаптеры (печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
+Каркас Kotlin Multiplatform: модули, convention-плагины, линтеры, CI. Реализованы и покрыты тестами чистые части ядра: косинусный поиск с двумя порогами и расширением запроса, инкрементальная индексация, усреднение кадров, лимит печати, а также ML-конвейер в `:core:ml` (EXIF-поворот, детекция YuNet, выравнивание, эмбеддинги, фильтр качества) с адаптерами ONNX Runtime (JVM и Android) и декодерами фото (ImageIO на JVM, `BitmapFactory` на Android). Тест точности написан, но эталонного набора ещё нет. Есть ключи папок (Android Keystore), зашифрованный индекс лиц на SQLDelight + SQLCipher (Android и JVM, iOS-драйвера пока нет) и SAF-адаптер папки с фото (`SafPhotoFolder`), открытие папки (`:feature:folder`), индексация в переднем плане и CameraX-адаптер фронтальной камеры (`CameraXFrameSource`), сессия одного смотрящего (`ViewerSession`) и минимальный UI (`AppModel`, экраны организатора и гостя). Остальные платформенные адаптеры (печать, Ktor) пока не написаны: в коде есть только интерфейсы и in-memory/fake-реализации. iOS-приложения (Xcode-проект `iosApp/`) ещё нет, есть только iOS-фреймворк `ComposeApp` и точка входа `MainViewController`.
 
 ## Жёсткие правила
 
@@ -50,9 +50,10 @@
 :feature:share     ShareServer — интерфейс Ktor-сервера для QR
 :feature:folder    FolderController — открытие папки: ключ, индекс, закрытие по извлечению; FolderStorage;
                    androidMain: SafFolderStorage (ключ и индекс в dataDir на карте), SafFolders (последняя папка, выбор)
-:composeApp        общий Compose UI (App), iOS-фреймворк ComposeApp
-:androidApp        Android-приложение (MainActivity); подключается только при наличии Android SDK
-:desktopApp        JVM-оболочка для запуска UI на Windows без эмулятора
+:composeApp        общий Compose UI (App), AppModel (состояние экрана: папка, индексация, гость), FacePipeline (модели и
+                   пороги), PhotoImages; iOS-фреймворк ComposeApp
+:androidApp        Android-приложение (MainActivity), модели в assets; подключается только при наличии Android SDK
+:desktopApp        JVM-оболочка для запуска UI на Windows без эмулятора: локальная папка, индекс в памяти, кадры из JPEG
 :tools:labeling    JVM-утилита черновой разметки эталонного набора (не входит в приложение), см. docs/testdata.md
 build-logic/       convention-плагины: вся Gradle-конфигурация здесь
 config/detekt/     конфиг detekt
@@ -94,6 +95,7 @@ testdata/          эталонный набор: клон приватного 
 ./gradlew ktlintCheck detekt            # линтеры
 ./gradlew build                         # полная сборка + тесты + линтеры (то же, что в CI)
 ./gradlew :desktopApp:run               # запустить UI на Windows (открывает окно, блокирует терминал)
+./gradlew :desktopApp:run --args="<папка с фото> <JPEG или папка с кадрами одного человека>"  # абсолютные пути
 bash scripts/check-forbidden.sh         # проверка запрещённых SDK и разрешений
 ./gradlew connectedAndroidTest          # инструментальные тесты: нужны Android SDK и эмулятор
 ```

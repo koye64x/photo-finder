@@ -35,6 +35,12 @@ fun openFaceIndexDriver(
     return driver
 }
 
+/**
+ * An empty face index in memory, for the desktop shell and tests: nothing is written to disk, and the index is gone
+ * when the driver closes.
+ */
+fun openInMemoryFaceIndexDriver(): SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { it.ensureSchema() }
+
 /** Same rules as Android's SQLiteOpenHelper: the schema version is kept in `PRAGMA user_version`. */
 private fun SqlDriver.ensureSchema() {
     val schema = FaceIndexDatabase.Schema

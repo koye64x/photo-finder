@@ -11,9 +11,15 @@ kotlin {
     }
 
     sourceSets.commonMain.dependencies {
-        implementation(projects.feature.indexing)
-        implementation(projects.feature.session)
+        // api: the platform shells build AppModel from these modules' adapters.
+        api(projects.feature.folder)
+        api(projects.feature.indexing)
+        api(projects.feature.session)
         implementation(projects.feature.print)
         implementation(projects.feature.share)
+    }
+    sourceSets.jvmTest.dependencies {
+        // Skia binaries for image tests.
+        implementation(compose.desktop.currentOs)
     }
 }

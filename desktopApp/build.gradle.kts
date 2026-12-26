@@ -41,5 +41,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "app.photofinder.desktop.MainKt"
+        // Development shell: models are read from the repository, not packaged.
+        jvmArgs("-Dphotofinder.models=${rootProject.file("models").absolutePath}")
     }
 }
