@@ -2,6 +2,8 @@ package app.photofinder.core.ml
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
@@ -64,7 +66,8 @@ sealed interface LargestFace {
 
 /**
  * Pipeline A steps 2-5 and pipeline B per frame: decode, EXIF orientation, detection, quality filter, alignment,
- * embedding. Runs on [dispatcher] (CPU-heavy) and is cancellable between faces.
+ * embedding. Runs on [dispatcher] (CPU-heavy). Decoders and the ML runtime do not react to cancellation themselves, so
+ * it is checked between the steps: a cancelled call finishes at most the current one, not every face of a group photo.
  */
 class FaceAnalyzer(
     private val decoder: PhotoDecoder,
@@ -77,6 +80,7 @@ class FaceAnalyzer(
     suspend fun analyzePhoto(bytes: ByteArray): List<AnalyzedFace> =
         withContext(dispatcher) {
             val raw = decoder.decode(bytes, config.maxSide)
+            ensureActive()
             analyzeUpright(raw.applyExifOrientation(ExifOrientation.read(bytes)).scaledToFit(config.maxSide))
         }
 
@@ -93,7 +97,7 @@ class FaceAnalyzer(
         minFaceSize: Float = 0f,
     ): LargestFace =
         withContext(dispatcher) {
-            val largest = detector.detect(image).maxByOrNull { it.box.width * it.box.height }
+            val largest = detect(image).maxByOrNull { it.box.width * it.box.height }
             when {
                 largest == null -> LargestFace.None
                 largest.shorterSide < maxOf(minFaceSize, config.minFaceSize) -> LargestFace.TooSmall
@@ -102,15 +106,22 @@ class FaceAnalyzer(
         }
 
     private suspend fun analyzeUpright(image: RgbImage): List<AnalyzedFace> =
-        detector.detect(image).filter { it.shorterSide >= config.minFaceSize }.mapNotNull { embedIfSharp(image, it) }
+        detect(image).filter { it.shorterSide >= config.minFaceSize }.mapNotNull { embedIfSharp(image, it) }
+
+    private suspend fun detect(image: RgbImage): List<DetectedFace> {
+        currentCoroutineContext().ensureActive()
+        return detector.detect(image)
+    }
 
     /** Null if the aligned face is too blurry. */
     private suspend fun embedIfSharp(
         image: RgbImage,
         face: DetectedFace,
     ): AnalyzedFace? {
+        currentCoroutineContext().ensureActive()
         val aligned = alignFace(image, face)
         if (!isSharpEnough(aligned)) return null
+        currentCoroutineContext().ensureActive()
         return AnalyzedFace(face.box.normalizedTo(image.width, image.height), embedder.embed(aligned))
     }
 

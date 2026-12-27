@@ -1,7 +1,12 @@
 package app.photofinder.core.ml
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -153,6 +158,53 @@ class FaceAnalyzerTest {
             assertEquals(LargestFace.Blurred, strict.analyzeLargest(image))
             assertEquals(1, embedded)
         }
+
+    @Test
+    fun cancelledAnalysisStopsAfterTheCurrentStep() =
+        runTest {
+            assertEquals(listOf("decode"), stepsWhenCancelledDuring("decode"))
+            assertEquals(listOf("decode", "detect"), stepsWhenCancelledDuring("detect"))
+            assertEquals(listOf("decode", "detect", "embed"), stepsWhenCancelledDuring("embed"))
+        }
+
+    /** Analyzes a photo of three people; [step] cancels the analysis but, like the real runtime, completes normally. */
+    private suspend fun TestScope.stepsWhenCancelledDuring(step: String): List<String> {
+        val steps = mutableListOf<String>()
+
+        suspend fun record(name: String) {
+            steps += name
+            if (name == step) currentCoroutineContext().cancel()
+        }
+        val decoder =
+            object : PhotoDecoder {
+                override suspend fun decode(
+                    bytes: ByteArray,
+                    maxSide: Int,
+                ): RgbImage {
+                    record("decode")
+                    return solidImage(200, 200, 50, 50, 50)
+                }
+            }
+        val detector =
+            object : FaceDetector {
+                override suspend fun detect(image: RgbImage): List<DetectedFace> {
+                    record("detect")
+                    return List(3) { DetectedFace(BoundingBox(0f, 0f, 100f, 100f), ARCFACE_TEMPLATE, 0.9f) }
+                }
+            }
+        val embedder =
+            object : FaceEmbedder {
+                override suspend fun embed(alignedFace: RgbImage): FaceEmbedding {
+                    record("embed")
+                    return FaceEmbedding.of(floatArrayOf(1f, 0f))
+                }
+            }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val analyzer = FaceAnalyzer(decoder, detector, embedder, AnalyzerConfig(), dispatcher)
+        val analysis = backgroundScope.async { analyzer.analyzePhoto(jpegOriented6()) }
+        assertFailsWith<CancellationException> { analysis.await() }
+        return steps
+    }
 
     @Test
     fun sharpnessIsZeroForFlatAndHighForCheckerboard() {
