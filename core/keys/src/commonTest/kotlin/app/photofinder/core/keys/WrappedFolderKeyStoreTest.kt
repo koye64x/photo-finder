@@ -1,6 +1,9 @@
 package app.photofinder.core.keys
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -20,7 +23,12 @@ class WrappedFolderKeyStoreTest {
             alias: String,
             plain: ByteArray,
         ): ByteArray {
-            val master = masters.getOrPut(alias) { next++ }
+            // Like Android Keystore: generating a key takes time and replaces one generated under the alias meanwhile.
+            val master =
+                masters[alias] ?: next++.also {
+                    yield()
+                    masters[alias] = it
+                }
             return plain.map { (it.toInt() xor master.toInt()).toByte() }.toByteArray() + checksum(plain)
         }
 
@@ -72,6 +80,36 @@ class WrappedFolderKeyStoreTest {
         runTest {
             store.create(folder)
             assertFailsWith<IllegalStateException> { store.create(folder) }
+        }
+
+    @Test
+    fun simultaneousOpeningsShareOneKey() =
+        runTest {
+            // Every opening of a folder has its own store over the same master keys and blobs.
+            val keys =
+                List(3) { n ->
+                    async {
+                        WrappedFolderKeyStore(wrapper, blobs) { size -> ByteArray(size) { n.toByte() } }
+                            .getOrCreate(folder)
+                            .copyBytes()
+                    }
+                }.awaitAll()
+
+            keys.forEach { assertContentEquals(keys.first(), it) }
+            assertContentEquals(keys.first(), assertNotNull(store.get(folder)).copyBytes())
+        }
+
+    @Test
+    fun lostKeyIsNotReplaced() =
+        runTest {
+            store.create(folder)
+            val blob = assertNotNull(blobs.read(folder))
+            wrapper.masters.clear()
+
+            assertFailsWith<FolderKeyLostException> { store.getOrCreate(folder) }
+
+            assertContentEquals(blob, blobs.read(folder))
+            assertTrue(wrapper.masters.isEmpty())
         }
 
     @Test

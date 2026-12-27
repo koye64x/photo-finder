@@ -154,7 +154,7 @@ class FolderController(
 
         private suspend fun openDriver() =
             WrappedFolderKeyStore(keyWrapper, storage.keyBlobs, random).let { keys ->
-                val key = keys.get(storage.folderId) ?: keys.create(storage.folderId)
+                val key = keys.getOrCreate(storage.folderId)
                 val raw = key.copyBytes()
                 try {
                     storage.openIndexDriver(faceIndexFileName(space), raw)

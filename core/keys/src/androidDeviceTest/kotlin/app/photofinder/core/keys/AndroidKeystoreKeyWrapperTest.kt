@@ -1,6 +1,9 @@
 package app.photofinder.core.keys
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.runner.RunWith
@@ -50,6 +53,28 @@ class AndroidKeystoreKeyWrapperTest {
             wrapper.delete(alias)
             assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
             assertFailsWith<Exception> { wrapper.unwrap(alias, wrapped) }
+        }
+
+    @Test
+    fun simultaneousOpeningsShareOneKey() =
+        runTest {
+            val folder = FolderId("device-test")
+            repeat(5) {
+                val blobs = InMemoryKeyBlobStore()
+                val keys =
+                    List(4) {
+                        async(Dispatchers.Default) {
+                            WrappedFolderKeyStore(AndroidKeystoreKeyWrapper(), blobs, JavaSecureRandomBytes())
+                                .getOrCreate(folder)
+                                .copyBytes()
+                        }
+                    }.awaitAll()
+
+                val store = WrappedFolderKeyStore(AndroidKeystoreKeyWrapper(), blobs, JavaSecureRandomBytes())
+                val stored = assertNotNull(store.get(folder)).copyBytes()
+                keys.forEach { assertContentEquals(stored, it) }
+                store.destroy(folder)
+            }
         }
 
     @Test

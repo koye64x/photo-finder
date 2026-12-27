@@ -2,6 +2,7 @@ package app.photofinder.feature.folder
 
 import app.cash.sqldelight.db.SqlDriver
 import app.photofinder.core.db.IndexedPhoto
+import app.photofinder.core.db.SqlFaceIndex
 import app.photofinder.core.db.faceIndexFileName
 import app.photofinder.core.db.openFaceIndexDriver
 import app.photofinder.core.keys.FolderId
@@ -9,12 +10,16 @@ import app.photofinder.core.keys.InMemoryKeyBlobStore
 import app.photofinder.core.keys.JavaSecureRandomBytes
 import app.photofinder.core.keys.KeyWrapper
 import app.photofinder.core.keys.SoftwareKeyWrapper
+import app.photofinder.core.keys.WrappedFolderKeyStore
 import app.photofinder.core.ml.EmbeddingSpace
 import app.photofinder.core.storage.PhotoFolder
 import app.photofinder.core.storage.PhotoId
 import app.photofinder.core.storage.PhotoRef
 import app.photofinder.core.storage.StorageUnavailableException
 import app.photofinder.core.storage.UnsupportedFolderException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -60,6 +65,40 @@ class FolderControllerTest {
                 controller.awaitOpen().index.indexedPhotos(),
             )
             controller.close()
+        }
+
+    @Test
+    fun indexIsReadableAfterSimultaneousFirstOpenings() =
+        runTest {
+            val storage = FakeStorage(dir)
+            val keys =
+                List(4) {
+                    async(Dispatchers.Default) {
+                        WrappedFolderKeyStore(wrapper, storage.blobs, JavaSecureRandomBytes())
+                            .getOrCreate(storage.folderId)
+                            .copyBytes()
+                    }
+                }.awaitAll()
+            // Whichever opening wrote the index, the others and a restarted app have to read it.
+            val fileName = faceIndexFileName(SPACE)
+            SqlFaceIndex.open(storage.openIndexDriver(fileName, keys.first()), SPACE).use { it.put(PHOTO, emptyList()) }
+            keys.forEach { key ->
+                SqlFaceIndex.open(storage.openIndexDriver(fileName, key), SPACE).use {
+                    assertEquals(setOf(PHOTO.id), it.indexedPhotos().keys)
+                }
+            }
+
+            val restarted = controller()
+            restarted.open(storage)
+            assertEquals(
+                setOf(PHOTO.id),
+                restarted
+                    .awaitOpen()
+                    .index
+                    .indexedPhotos()
+                    .keys,
+            )
+            restarted.close()
         }
 
     @Test

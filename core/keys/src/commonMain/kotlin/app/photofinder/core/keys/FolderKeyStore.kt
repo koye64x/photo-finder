@@ -1,5 +1,7 @@
 package app.photofinder.core.keys
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.jvm.JvmInline
 
@@ -64,13 +66,20 @@ interface FolderKeyStore {
     /** The stored key, or null if the folder has none. Throws [FolderKeyLostException] if it cannot be unwrapped. */
     suspend fun get(folderId: FolderId): FolderKey?
 
+    /**
+     * The stored key, or a new one if the folder has none. Atomic: simultaneous calls for a folder return the same key.
+     * Throws [FolderKeyLostException] like [get]: a key that cannot be unwrapped is never replaced.
+     */
+    suspend fun getOrCreate(folderId: FolderId): FolderKey
+
     /** Destroys the key irreversibly. Does nothing if the folder has no key. */
     suspend fun destroy(folderId: FolderId)
 }
 
 /**
  * Platform master keys that never leave secure hardware (Android Keystore, Keychain / Secure Enclave). One master
- * key per alias; [wrap] creates it on first use. Wrapped data must be authenticated: [unwrap] fails on tampering.
+ * key per alias; [wrap] creates it on first use, and [WrappedFolderKeyStore] never calls it concurrently. Wrapped
+ * data must be authenticated: [unwrap] fails on tampering.
  */
 interface KeyWrapper {
     suspend fun wrap(
@@ -108,13 +117,31 @@ fun interface SecureRandomBytes {
 /**
  * [FolderKeyStore] that keeps each folder key wrapped by its own platform master key. [destroy] deletes the master
  * key first, so the index is crypto-shredded even if the blob cannot be deleted (e.g. the storage was removed).
+ *
+ * Operations run one at a time in the whole process, not per instance: every opening of a folder makes its own store,
+ * while the master keys are shared. Two first openings at once could otherwise replace each other's master key and
+ * leave a folder key that nothing can unwrap.
  */
 class WrappedFolderKeyStore(
     private val wrapper: KeyWrapper,
     private val blobs: KeyBlobStore,
     private val random: SecureRandomBytes,
 ) : FolderKeyStore {
-    override suspend fun create(folderId: FolderId): FolderKey {
+    override suspend fun create(folderId: FolderId): FolderKey = lock.withLock { createKey(folderId) }
+
+    override suspend fun get(folderId: FolderId): FolderKey? = lock.withLock { readKey(folderId) }
+
+    override suspend fun getOrCreate(folderId: FolderId): FolderKey =
+        lock.withLock { readKey(folderId) ?: createKey(folderId) }
+
+    override suspend fun destroy(folderId: FolderId) {
+        lock.withLock {
+            wrapper.delete(alias(folderId))
+            blobs.delete(folderId)
+        }
+    }
+
+    private suspend fun createKey(folderId: FolderId): FolderKey {
         check(blobs.read(folderId) == null) { "Folder ${folderId.value} already has a key" }
         val raw = random.next(FolderKey.SIZE_BYTES)
         try {
@@ -125,7 +152,7 @@ class WrappedFolderKeyStore(
         }
     }
 
-    override suspend fun get(folderId: FolderId): FolderKey? {
+    private suspend fun readKey(folderId: FolderId): FolderKey? {
         val blob = blobs.read(folderId) ?: return null
         val raw = unwrapBlob(folderId, blob)
         try {
@@ -150,16 +177,14 @@ class WrappedFolderKeyStore(
             throw FolderKeyLostException(folderId, e)
         }
 
-    override suspend fun destroy(folderId: FolderId) {
-        wrapper.delete(alias(folderId))
-        blobs.delete(folderId)
-    }
-
     private fun alias(folderId: FolderId) = "$ALIAS_PREFIX${folderId.value}"
 
     private companion object {
         const val FORMAT_VERSION: Byte = 1
         const val ALIAS_PREFIX = "photofinder.folder."
+
+        /** One for all folders: key operations are short and rare. */
+        val lock = Mutex()
     }
 }
 
